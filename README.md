@@ -20,11 +20,19 @@
 
 ## 2. Variabel Lingkungan (`.env.local`)
 
+Salin `.env.example` menjadi `.env.local` lalu isi nilai sesuai proyek Supabase Anda:
+
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
 SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
+NEXT_PUBLIC_SITE_URL=http://localhost:3000
 ```
+
+- **`NEXT_PUBLIC_SITE_URL`**: Digunakan sebagai URL dasar untuk tautan konfirmasi email (`emailRedirectTo` ke `/auth/callback`) dan redirect autentikasi.
+  - **Lokal**: `http://localhost:3000`
+  - **Deploy / Demo (mis. Vercel)**: ganti dengan domain publik aplikasi Anda, misalnya `https://enaknyo.vercel.app` (tanpa trailing slash). Jika tidak diisi, aplikasi otomatis memakai `window.location.origin` (klien) atau header `x-forwarded-host` / `host` (server).
+  - **Supabase Dashboard (`Authentication -> URL Configuration`)**: Pastikan **Site URL** diset ke domain deploy utama dan tambahkan `https://<domain-anda>/auth/callback` serta `http://localhost:3000/auth/callback` ke **Redirect URLs**.
 
 > **Catatan Keamanan**: `SUPABASE_SERVICE_ROLE_KEY` hanya digunakan di server (`utils/supabase/admin.ts`) dan tidak pernah dikirim ke browser.
 

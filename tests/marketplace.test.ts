@@ -12,6 +12,8 @@ import {
 import { calculateDomesticShippingFee, getShippingZone, isSameCity } from '../lib/shipping';
 import { applyIdempotentMockPayment } from '../lib/payment-simulation';
 import { formatIDR, parseIngredientLine } from '../lib/format';
+import { getAuthCallbackUrl, getSiteUrl, sanitizeNextPath } from '../lib/site-url';
+import { translateAuthError } from '../lib/auth/errors';
 
 test('Order & Shop state machines allow valid transitions and block illegal ones', () => {
   assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'approved'), true);
@@ -255,4 +257,41 @@ test('End-to-end marketplace lifecycle transitions pass all state machines', () 
   // 4. Payout: requested -> approved -> paid
   assertTransition(PAYOUT_STATUS_TRANSITIONS, 'requested', 'approved', 'payout');
   assertTransition(PAYOUT_STATUS_TRANSITIONS, 'approved', 'paid', 'payout');
+});
+
+test('Site URL helper resolves env, request headers, and auth callback without hardcoded localhost', () => {
+  const prev = process.env.NEXT_PUBLIC_SITE_URL;
+  try {
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://enaknyo.vercel.app/';
+    assert.equal(getSiteUrl(), 'https://enaknyo.vercel.app');
+    assert.equal(
+      getAuthCallbackUrl('/shop/register'),
+      'https://enaknyo.vercel.app/auth/callback?next=%2Fshop%2Fregister',
+    );
+    assert.equal(getAuthCallbackUrl('/'), 'https://enaknyo.vercel.app/auth/callback');
+
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+    const hdrs = new Headers({
+      'x-forwarded-host': 'demo.enaknyo.id',
+      'x-forwarded-proto': 'https',
+    });
+    assert.equal(getSiteUrl(hdrs), 'https://demo.enaknyo.id');
+    assert.equal(getSiteUrl(), '');
+    assert.equal(getAuthCallbackUrl('/'), undefined);
+
+    assert.equal(sanitizeNextPath('/orders/123'), '/orders/123');
+    assert.equal(sanitizeNextPath('https://evil.com'), '/');
+    assert.equal(sanitizeNextPath('//evil.com'), '/');
+  } finally {
+    if (prev !== undefined) process.env.NEXT_PUBLIC_SITE_URL = prev;
+    else delete process.env.NEXT_PUBLIC_SITE_URL;
+  }
+});
+
+test('Auth error translator returns friendly Indonesian messages', () => {
+  assert.match(translateAuthError('User already registered', 'register'), /sudah terdaftar/i);
+  assert.match(translateAuthError('Password should be at least 6 characters', 'register'), /terlalu lemah/i);
+  assert.match(translateAuthError('Invalid login credentials', 'login'), /Email atau kata sandi salah/i);
+  assert.match(translateAuthError('Email not confirmed', 'login'), /belum dikonfirmasi/i);
+  assert.match(translateAuthError('auth_callback_failed', 'login'), /tidak valid atau sudah kedaluwarsa/i);
 });

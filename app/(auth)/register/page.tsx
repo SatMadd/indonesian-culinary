@@ -4,6 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { getAuthCallbackUrl } from '@/lib/site-url';
+import { translateAuthError } from '@/lib/auth/errors';
 import { checkAuthRateLimitAction } from '../actions';
 import { ArrowLeft, Mail, Lock, CheckCircle2, Store, User } from 'lucide-react';
 
@@ -47,10 +49,14 @@ export default function RegisterPage() {
         return;
       }
       const supabase = createClient();
+      const targetPath = registerAsShop ? '/shop/register' : '/';
+      const emailRedirectTo = getAuthCallbackUrl(targetPath);
+
       const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
+          ...(emailRedirectTo ? { emailRedirectTo } : {}),
           data: {
             display_name: displayName.trim() || email.split('@')[0],
           },
@@ -58,42 +64,52 @@ export default function RegisterPage() {
       });
 
       if (error) {
-        setErrorMsg(error.message);
+        setErrorMsg(translateAuthError(error.message, 'register'));
+      } else if (
+        data?.user &&
+        Array.isArray(data.user.identities) &&
+        data.user.identities.length === 0
+      ) {
+        // Supabase returns an empty identities array instead of an error when email already exists and confirmation is on
+        setErrorMsg(translateAuthError('User already registered', 'register'));
       } else if (data?.session) {
         if (data.user) {
-          await supabase
+          const { data: existingProfile } = await supabase
             .from('profiles')
-            .upsert(
-              {
-                id: data.user.id,
-                display_name: displayName.trim() || email.split('@')[0],
-                role: 'customer',
-              },
-              { onConflict: 'id' },
-            );
+            .select('id')
+            .eq('id', data.user.id)
+            .maybeSingle();
+
+          if (!existingProfile) {
+            await supabase.from('profiles').insert({
+              id: data.user.id,
+              display_name: displayName.trim() || email.split('@')[0],
+              role: 'customer',
+            });
+          }
         }
 
         setSuccessMsg(
           registerAsShop
             ? 'Pendaftaran berhasil! Mengarahkan ke formulir pendaftaran toko...'
-            : 'Pendaftaran berhasil! Mengarahkan...',
+            : 'Pendaftaran berhasil! Mengarahkan ke beranda...',
         );
-        setTimeout(() => {
-          router.push(registerAsShop ? '/shop/register' : '/');
-          router.refresh();
-        }, 1000);
+        router.replace(targetPath);
+        router.refresh();
       } else {
         setSuccessMsg(
           registerAsShop
-            ? 'Pendaftaran berhasil! Silakan konfirmasi email Anda, lalu masuk dan lengkapi formulir toko di /shop/register.'
-            : 'Pendaftaran berhasil! Silakan periksa email Anda untuk mengonfirmasi pendaftaran Anda sebelum masuk.',
+            ? 'Cek email Anda untuk konfirmasi. Setelah klik tautan konfirmasi, Anda akan langsung diarahkan ke formulir pendaftaran toko.'
+            : 'Cek email Anda untuk konfirmasi sebelum masuk.',
         );
         setEmail('');
         setPassword('');
         setConfirmPassword('');
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      setErrorMsg(
+        translateAuthError(err instanceof Error ? err.message : null, 'register'),
+      );
     } finally {
       setLoading(false);
     }

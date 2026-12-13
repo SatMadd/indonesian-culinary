@@ -115,6 +115,7 @@ BEGIN
       v_user_id := gen_random_uuid();
       INSERT INTO auth.users (
         id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
+        confirmation_token, recovery_token, email_change_token_new, email_change,
         raw_app_meta_data, raw_user_meta_data, created_at, updated_at
       )
       VALUES (
@@ -125,6 +126,10 @@ BEGIN
         v_item->>'email',
         crypt('EnaknyoSeed123!', gen_salt('bf')),
         now(),
+        '',
+        '',
+        '',
+        '',
         '{"provider":"email","providers":["email"]}'::jsonb,
         jsonb_build_object('display_name', v_item->>'name'),
         now(),

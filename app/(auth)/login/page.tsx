@@ -4,17 +4,22 @@ import { useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
+import { sanitizeNextPath } from '@/lib/site-url';
+import { translateAuthError } from '@/lib/auth/errors';
 import { checkAuthRateLimitAction } from '../actions';
 import { ArrowLeft, Mail, Lock, CheckCircle2 } from 'lucide-react';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get('next') || '/';
+  const nextPath = sanitizeNextPath(searchParams.get('next'), '/');
+  const queryError = searchParams.get('error');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState(() =>
+    queryError ? translateAuthError(queryError, 'login') : '',
+  );
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -48,17 +53,14 @@ function LoginForm() {
       });
 
       if (error) {
-        setErrorMsg(error.message);
+        setErrorMsg(translateAuthError(error.message, 'login'));
       } else {
         setSuccessMsg('Masuk berhasil! Mengarahkan...');
-        setTimeout(() => {
-          const safeNext = nextPath.startsWith('/') ? nextPath : '/';
-          router.push(safeNext);
-          router.refresh();
-        }, 800);
+        router.replace(nextPath);
+        router.refresh();
       }
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Terjadi kesalahan sistem.');
+      setErrorMsg(translateAuthError(err instanceof Error ? err.message : null, 'login'));
     } finally {
       setLoading(false);
     }
