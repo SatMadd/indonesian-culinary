@@ -78,6 +78,11 @@ export const COURIER_SIMULATION_STAGES = [
   },
 ] as const;
 
+export function getNextCourierSimulationStage(existingStatuses: Iterable<string>) {
+  const existing = new Set(existingStatuses);
+  return COURIER_SIMULATION_STAGES.find((stage) => !existing.has(stage.key)) ?? null;
+}
+
 export function canTransition<T extends string>(
   table: Record<T, readonly T[]>,
   from: T,

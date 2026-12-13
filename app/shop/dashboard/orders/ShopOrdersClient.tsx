@@ -9,6 +9,7 @@ import {
 } from './actions';
 import { formatIDR } from '@/lib/format';
 import { COURIER_OPTIONS, type CourierCode } from '@/lib/constants/indonesia';
+import { firstRelation } from '@/lib/data/relations';
 import { COURIER_SIMULATION_STAGES } from '@/lib/state-machines';
 import {
   AlertCircle,
@@ -48,12 +49,17 @@ export interface ShopOrderRecord {
     quantity: number;
     line_total: number;
   }>;
-  shipments?: Array<{
+  shipments?: {
     id: string;
     status: string;
     tracking_number: string | null;
     shipment_events: Array<{ status: string; description: string; occurred_at: string }>;
-  }>;
+  } | Array<{
+    id: string;
+    status: string;
+    tracking_number: string | null;
+    shipment_events: Array<{ status: string; description: string; occurred_at: string }>;
+  }> | null;
 }
 
 const STATUS_TABS = [
@@ -238,7 +244,8 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
         <div className="flex flex-col gap-4">
           {filteredOrders.map((so) => {
             const netEarnings = Number(so.subtotal) - Number(so.commission_amount || 0);
-            const events = so.shipments?.[0]?.shipment_events || [];
+            const shipment = firstRelation(so.shipments);
+            const events = shipment?.shipment_events || [];
             const eventKeys = new Set(events.map((e) => e.status));
             const nextSimStage = COURIER_SIMULATION_STAGES.find((s) => !eventKeys.has(s.key));
 

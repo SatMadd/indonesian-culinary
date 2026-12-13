@@ -6,9 +6,10 @@ import { requireApprovedShop } from '@/lib/auth/guards';
 import { writeAuditLog } from '@/lib/audit';
 import { createNotification } from '@/lib/notifications';
 import { COURIER_OPTIONS, type CourierCode } from '@/lib/constants/indonesia';
+import { firstRelation } from '@/lib/data/relations';
 import {
   assertTransition,
-  COURIER_SIMULATION_STAGES,
+  getNextCourierSimulationStage,
   SHOP_ORDER_TRANSITIONS,
   type ShopOrderStatus,
 } from '@/lib/state-machines';
@@ -174,26 +175,58 @@ export async function simulateCourierStepAction(shopOrderId: string) {
     const { supabase, user, shop } = await requireApprovedShop();
     const id = z.string().uuid().parse(shopOrderId);
 
-    const { data: so } = await supabase
+    const { data: so, error: orderError } = await supabase
       .from('shop_orders')
       .select('id, order_id, status, courier, orders!inner(user_id, order_number), shipments(id, shipment_events(status))')
       .eq('id', id)
       .eq('shop_id', shop.id)
       .maybeSingle();
 
+    if (orderError) {
+      console.error('simulateCourierStepAction: gagal membaca pesanan/pengiriman:', orderError);
+      return { error: 'Gagal membaca data pesanan untuk simulasi kurir.' };
+    }
     if (!so) return { error: 'Pesanan tidak ditemukan.' };
     if (so.status !== 'shipped') {
       return { error: 'Simulasi kurir hanya berlaku untuk pesanan berstatus shipped.' };
     }
 
-    const shipment = (so.shipments as unknown as Array<{ id: string; shipment_events: Array<{ status: string }> }> | null)?.[0];
+    type ShipmentSummary = { id: string; shipment_events: Array<{ status: string }> };
+    const shipment = firstRelation(so.shipments as unknown as ShipmentSummary | ShipmentSummary[] | null);
     if (!shipment) return { error: 'Data pengiriman tidak ditemukan.' };
 
-    const existingStatuses = new Set((shipment.shipment_events || []).map((e) => e.status));
-    const nextStage = COURIER_SIMULATION_STAGES.find((s) => !existingStatuses.has(s.key)) ||
-      COURIER_SIMULATION_STAGES[COURIER_SIMULATION_STAGES.length - 1];
+    const nextStage = getNextCourierSimulationStage((shipment.shipment_events || []).map((e) => e.status));
+    if (!nextStage) return { error: 'Semua tahap simulasi kurir sudah selesai.' };
 
-    await supabase.from('shipment_events').insert([
+    const now = new Date().toISOString();
+    if (nextStage.key === 'delivered') {
+      const { data: updatedShipment, error: shipmentError } = await supabase
+        .from('shipments')
+        .update({ status: 'delivered', delivered_at: now })
+        .eq('id', shipment.id)
+        .select('id')
+        .maybeSingle();
+
+      if (shipmentError || !updatedShipment) {
+        console.error('simulateCourierStepAction: gagal memperbarui shipments:', shipmentError);
+        return { error: shipmentError?.message || 'Data pengiriman tidak dapat diperbarui.' };
+      }
+
+      const { data: updatedShopOrder, error: shopOrderError } = await supabase
+        .from('shop_orders')
+        .update({ status: 'delivered', delivered_at: now })
+        .eq('id', id)
+        .eq('shop_id', shop.id)
+        .select('id')
+        .maybeSingle();
+
+      if (shopOrderError || !updatedShopOrder) {
+        console.error('simulateCourierStepAction: gagal memperbarui shop_orders:', shopOrderError);
+        return { error: shopOrderError?.message || 'Status pesanan toko tidak dapat diperbarui.' };
+      }
+    }
+
+    const { error: eventError } = await supabase.from('shipment_events').insert([
       {
         shipment_id: shipment.id,
         status: nextStage.key,
@@ -201,21 +234,14 @@ export async function simulateCourierStepAction(shopOrderId: string) {
         location: nextStage.key === 'delivered' ? 'Alamat Penerima' : shop.city,
       },
     ]);
+    if (eventError) {
+      console.error('simulateCourierStepAction: gagal mencatat shipment event:', eventError);
+      return { error: eventError.message || 'Gagal mencatat riwayat pengiriman.' };
+    }
 
     const orderInfo = so.orders as unknown as { user_id: string; order_number: string };
 
     if (nextStage.key === 'delivered') {
-      const now = new Date().toISOString();
-      await supabase
-        .from('shop_orders')
-        .update({ status: 'delivered', delivered_at: now })
-        .eq('id', id);
-
-      await supabase
-        .from('shipments')
-        .update({ status: 'delivered', delivered_at: now })
-        .eq('id', shipment.id);
-
       await createNotification({
         userId: orderInfo.user_id,
         title: `Paket Tiba (${orderInfo.order_number})`,

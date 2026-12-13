@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { confirmDeliveryReceivedAction, submitOrderItemReviewAction } from './actions';
 import { formatIDR } from '@/lib/format';
+import { firstRelation } from '@/lib/data/relations';
 import type { ShopReview } from '@/types';
 import {
   ArrowLeft,
@@ -54,7 +55,7 @@ export interface DetailedOrder {
       quantity: number;
       line_total: number;
     }>;
-    shipments: Array<{
+    shipments: {
       id: string;
       courier: string;
       tracking_number: string | null;
@@ -66,7 +67,19 @@ export interface DetailedOrder {
         location?: string | null;
         occurred_at: string;
       }>;
-    }>;
+    } | Array<{
+      id: string;
+      courier: string;
+      tracking_number: string | null;
+      status: string;
+      shipment_events: Array<{
+        id: string;
+        status: string;
+        description: string;
+        location?: string | null;
+        occurred_at: string;
+      }>;
+    }> | null;
   }>;
 }
 
@@ -223,7 +236,7 @@ export default function OrderDetailClient({
 
       {/* Per Shop Order Cards */}
       {order.shop_orders.map((so) => {
-        const shipment = so.shipments?.[0];
+        const shipment = firstRelation(so.shipments);
         const events = (shipment?.shipment_events || [])
           .slice()
           .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime());

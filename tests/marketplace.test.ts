@@ -4,6 +4,7 @@ import {
   assertTransition,
   canTransition,
   COURIER_SIMULATION_STAGES,
+  getNextCourierSimulationStage,
   ORDER_PAYMENT_TRANSITIONS,
   PAYOUT_STATUS_TRANSITIONS,
   SHOP_ORDER_TRANSITIONS,
@@ -15,6 +16,7 @@ import { formatIDR, parseIngredientLine } from '../lib/format';
 import { getAuthCallbackUrl, getSiteUrl, sanitizeNextPath } from '../lib/site-url';
 import { translateAuthError } from '../lib/auth/errors';
 import { getShopNavState } from '../lib/auth/shop-nav';
+import { firstRelation } from '../lib/data/relations';
 
 test('Order & Shop state machines allow valid transitions and block illegal ones', () => {
   assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'approved'), true);
@@ -158,6 +160,17 @@ test('Phase 4 payout state machine, courier stages, and settlement commission ca
     ['picked_up', 'in_transit', 'out_for_delivery', 'delivered'],
   );
 
+  const eventStatuses = ['confirmed', 'packed', 'shipped'];
+  const simulatedStages: string[] = [];
+  for (let i = 0; i < COURIER_SIMULATION_STAGES.length; i += 1) {
+    const nextStage = getNextCourierSimulationStage(eventStatuses);
+    assert.ok(nextStage);
+    simulatedStages.push(nextStage.key);
+    eventStatuses.push(nextStage.key);
+  }
+  assert.deepEqual(simulatedStages, ['picked_up', 'in_transit', 'out_for_delivery', 'delivered']);
+  assert.equal(getNextCourierSimulationStage(eventStatuses), null);
+
   // Settlement calculation check (gross 100.000, commission 5% = 5.000, net = 95.000)
   const gross = 100000;
   const commRate = 5;
@@ -165,6 +178,14 @@ test('Phase 4 payout state machine, courier stages, and settlement commission ca
   const netAmount = gross - commissionAmount;
   assert.equal(commissionAmount, 5000);
   assert.equal(netAmount, 95000);
+});
+
+test('PostgREST one-to-one relationships normalize object and array response shapes', () => {
+  const shipment = { id: 'ship-1' };
+  assert.deepEqual(firstRelation(shipment), shipment);
+  assert.deepEqual(firstRelation([shipment]), shipment);
+  assert.equal(firstRelation([]), null);
+  assert.equal(firstRelation(null), null);
 });
 
 test('Recipe visibility by status & customer order isolation contracts', () => {
