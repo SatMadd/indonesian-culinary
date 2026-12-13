@@ -3,7 +3,6 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/guards';
-import { writeAuditLog } from '@/lib/audit';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
   assertTransition,
@@ -37,7 +36,7 @@ export async function confirmMockPaymentAction(rawInput: z.infer<typeof ConfirmS
     const { orderId, phoneNumber } = parsed.data;
 
     // Call atomic, idempotent Postgres RPC
-    const { data, error } = await supabase.rpc('confirm_mock_payment', {
+    const { data, error } = await supabase.rpc('confirm_mock_payment_checked', {
       p_order_id: orderId,
       p_actor_id: user.id,
       p_phone_number: phoneNumber || null,
@@ -82,20 +81,15 @@ export async function simulatePaymentFailureAction(orderId: string) {
       'pembayaran',
     );
 
-    await supabase.from('orders').update({ payment_status: 'failed' }).eq('id', id);
-    await supabase
-      .from('payments')
-      .update({ status: 'failed', failure_reason: 'Simulasi kegagalan pembayaran oleh pengguna' })
-      .eq('order_id', id);
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: 'payment.mock_failed',
-      entity: 'orders',
-      entityId: id,
-      beforeData: { payment_status: order.payment_status },
-      afterData: { payment_status: 'failed' },
+    const { error } = await supabase.rpc('set_mock_payment_outcome', {
+      p_order_id: id,
+      p_outcome: 'failed',
+      p_actor_id: user.id,
     });
+    if (error) {
+      console.error('simulatePaymentFailureAction: payment outcome RPC failed:', error);
+      return { error: error.message || 'Status pembayaran dan audit gagal diperbarui.' };
+    }
 
     revalidatePath(`/payment/${id}`);
     revalidatePath(`/orders/${id}`);
@@ -125,22 +119,15 @@ export async function simulatePaymentExpireAction(orderId: string) {
       'pembayaran',
     );
 
-    await supabase.from('orders').update({ payment_status: 'expired' }).eq('id', id);
-    await supabase.from('payments').update({ status: 'expired' }).eq('order_id', id);
-    await supabase
-      .from('shop_orders')
-      .update({ status: 'cancelled' })
-      .eq('order_id', id)
-      .eq('status', 'awaiting_payment');
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: 'order.mock_expired',
-      entity: 'orders',
-      entityId: id,
-      beforeData: { payment_status: order.payment_status },
-      afterData: { payment_status: 'expired' },
+    const { error } = await supabase.rpc('set_mock_payment_outcome', {
+      p_order_id: id,
+      p_outcome: 'expired',
+      p_actor_id: user.id,
     });
+    if (error) {
+      console.error('simulatePaymentExpireAction: payment outcome RPC failed:', error);
+      return { error: error.message || 'Status pembayaran dan audit gagal diperbarui.' };
+    }
 
     revalidatePath(`/payment/${id}`);
     revalidatePath(`/orders/${id}`);

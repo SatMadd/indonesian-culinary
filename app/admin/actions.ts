@@ -31,7 +31,7 @@ export async function approveRecipe(recipeId: number) {
       .from('recipes_db')
       .select('id, title, status, user_id, slug')
       .eq('id', parsedId)
-      .single();
+      .maybeSingle();
 
     if (fetchErr || !current) {
       throw new Error('Resep tidak ditemukan');
@@ -89,7 +89,7 @@ export async function rejectRecipe(recipeId: number, reason: string) {
       .from('recipes_db')
       .select('id, title, status, user_id')
       .eq('id', parsedId)
-      .single();
+      .maybeSingle();
 
     if (fetchErr || !current) {
       throw new Error('Resep tidak ditemukan');
@@ -144,7 +144,7 @@ export async function approveChangeRequest(requestId: number) {
       .from('recipe_change_requests')
       .select('*')
       .eq('id', parsedId)
-      .single();
+      .maybeSingle();
 
     if (fetchError || !cr) {
       throw new Error(fetchError?.message || 'Usulan perubahan tidak ditemukan');
@@ -168,7 +168,7 @@ export async function approveChangeRequest(requestId: number) {
         .from('recipes_db')
         .select('*')
         .eq('id', cr.recipe_id)
-        .single();
+          .maybeSingle();
 
       if (recipeError || !recipe) {
         throw new Error(recipeError?.message || 'Resep tidak ditemukan');
@@ -265,7 +265,7 @@ export async function rejectChangeRequest(requestId: number, reason: string) {
       .from('recipe_change_requests')
       .select('id, status, requested_by, type')
       .eq('id', parsedId)
-      .single();
+      .maybeSingle();
 
     if (fetchErr || !cr) throw new Error('Usulan perubahan tidak ditemukan');
     if (cr.status !== 'pending') throw new Error(`Usulan sudah berstatus "${cr.status}"`);
@@ -477,7 +477,7 @@ export async function reviewShopDocumentAction(
       .from('shop_documents')
       .select('id, shop_id, type, status, shops!inner(id, name, owner_id)')
       .eq('id', parsedDocId)
-      .single();
+      .maybeSingle();
 
     if (fetchErr || !doc) throw new Error('Dokumen tidak ditemukan.');
 

@@ -6,7 +6,6 @@ import { requireRole } from '@/lib/auth/guards';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { writeAuditLog } from '@/lib/audit';
 import { createNotification } from '@/lib/notifications';
-import { assertTransition, PAYOUT_STATUS_TRANSITIONS, type PayoutStatus } from '@/lib/state-machines';
 
 const UuidSchema = z.string().uuid('ID tidak valid');
 
@@ -19,69 +18,17 @@ export async function processPayoutAction(
     const { user, supabase } = await requireRole(['admin']);
     const id = UuidSchema.parse(payoutId);
     const nextStatus = z.enum(['approved', 'paid', 'rejected']).parse(action);
-
-    const admin = createAdminClient();
-    const db = admin ?? supabase;
-
-    const { data: payout, error: fetchErr } = await db
-      .from('payouts')
-      .select('*, shops!inner(owner_id, name)')
-      .eq('id', id)
-      .single();
-
-    if (fetchErr || !payout) return { error: 'Data payout tidak ditemukan.' };
-
-    assertTransition(
-      PAYOUT_STATUS_TRANSITIONS,
-      payout.status as PayoutStatus,
-      nextStatus,
-      'payout',
-    );
-
-    const now = new Date().toISOString();
-    const updatePayload: Record<string, unknown> = {
-      status: nextStatus,
-      reviewed_by: user.id,
-      reviewed_at: now,
-      notes: notes?.trim() || payout.notes || null,
-    };
-    if (nextStatus === 'paid') {
-      updatePayload.paid_at = now;
-    }
-
-    const { error: updateErr } = await db.from('payouts').update(updatePayload).eq('id', id);
-    if (updateErr) return { error: updateErr.message };
-
-    if (nextStatus === 'paid') {
-      await db.from('payout_ledger').update({ status: 'paid' }).eq('payout_id', id);
-    } else if (nextStatus === 'rejected') {
-      // Release ledger rows back to available balance
-      await db.from('payout_ledger').update({ payout_id: null }).eq('payout_id', id);
-    }
-
-    const shopInfo = payout.shops as unknown as { owner_id: string; name: string };
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: `payout.${nextStatus}`,
-      entity: 'payouts',
-      entityId: id,
-      beforeData: { status: payout.status },
-      afterData: { status: nextStatus, amount: payout.amount, notes: notes || null },
+    const parsedNotes = z.string().trim().max(500).optional().parse(notes);
+    const { error } = await supabase.rpc('process_shop_payout', {
+      p_payout_id: id,
+      p_next_status: nextStatus,
+      p_notes: parsedNotes || null,
+      p_actor_id: user.id,
     });
-
-    await createNotification({
-      userId: shopInfo.owner_id,
-      title: `Status Payout: ${nextStatus.toUpperCase()}`,
-      message:
-        nextStatus === 'paid'
-          ? `Pencairan dana ${shopInfo.name} sebesar Rp ${Math.round(Number(payout.amount)).toLocaleString('id-ID')} telah ditandai dibayar.`
-          : nextStatus === 'approved'
-          ? `Pengajuan pencairan dana ${shopInfo.name} telah disetujui admin.`
-          : `Pengajuan pencairan dana ${shopInfo.name} ditolak${notes ? `: ${notes}` : ''}. Saldo dikembalikan ke saldo tersedia.`,
-      type: nextStatus === 'rejected' ? 'warning' : 'success',
-      link: '/shop/dashboard/earnings',
-    });
+    if (error) {
+      console.error('processPayoutAction: payout RPC failed:', error);
+      return { error: error.message || 'Payout tidak dapat diperbarui bersama ledger.' };
+    }
 
     revalidatePath('/admin');
     revalidatePath('/shop/dashboard/earnings');
@@ -145,7 +92,7 @@ export async function updateShopCommissionAction(
       .from('shops')
       .select('id, name, commission_rate, owner_id')
       .eq('id', id)
-      .single();
+      .maybeSingle();
 
     if (!shop) return { error: 'Toko tidak ditemukan.' };
 

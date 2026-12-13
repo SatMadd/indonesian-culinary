@@ -4,9 +4,9 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { requireUser } from '@/lib/auth/guards';
 import { calculateDomesticShippingFee, isSameCity } from '@/lib/shipping';
-import { writeAuditLog } from '@/lib/audit';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { INDONESIAN_PROVINCES, type CourierCode, type PaymentMethodCode } from '@/lib/constants/indonesia';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 const AddressSchema = z.object({
   label: z.string().trim().min(2, 'Label alamat wajib diisi').max(40),
@@ -310,85 +310,7 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
     const orderNumber = `ENK-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-    // 5. Insert Order
-    const { data: order, error: orderErr } = await supabase
-      .from('orders')
-      .insert([
-        {
-          order_number: orderNumber,
-          user_id: user.id,
-          address_snapshot: {
-            recipient_name: address.recipient_name,
-            phone: address.phone,
-            province: address.province,
-            city: address.city,
-            postal_code: address.postal_code,
-            street_address: address.street_address,
-          },
-          payment_method: paymentMethod,
-          payment_status: 'unpaid',
-          subtotal: subtotalAll,
-          shipping_total: shippingAll,
-          grand_total: grandTotal,
-          expires_at: expiresAt,
-        },
-      ])
-      .select('id')
-      .single();
-
-    if (orderErr || !order) {
-      return { error: orderErr?.message || 'Gagal membuat pesanan.' };
-    }
-
-    // 6. Insert Shop Orders, Order Items, and Shipments
-    for (const plan of shopPlans) {
-      const { data: shopOrder, error: soErr } = await supabase
-        .from('shop_orders')
-        .insert([
-          {
-            order_id: order.id,
-            shop_id: plan.shop.id,
-            status: 'awaiting_payment',
-            subtotal: plan.subtotal,
-            shipping_cost: plan.shippingCost,
-            commission_rate: plan.commissionRate,
-            commission_amount: plan.commissionAmount,
-            courier: plan.courier,
-          },
-        ])
-        .select('id')
-        .single();
-
-      if (soErr || !shopOrder) {
-        return { error: soErr?.message || 'Gagal membuat rincian pesanan toko.' };
-      }
-
-      const { error: itemsErr } = await supabase.from('order_items').insert(
-        plan.lines.map((l) => ({
-          shop_order_id: shopOrder.id,
-          product_id: l.productId,
-          recipe_id: l.recipeId,
-          title_snapshot: l.title,
-          kit_type_snapshot: l.kitType,
-          serving_size: l.servingSize,
-          unit_price: l.unitPrice,
-          quantity: l.quantity,
-          line_total: l.unitPrice * l.quantity,
-          weight_gram: l.weightGram,
-        })),
-      );
-      if (itemsErr) return { error: itemsErr.message };
-
-      await supabase.from('shipments').insert([
-        {
-          shop_order_id: shopOrder.id,
-          courier: plan.courier,
-          status: 'pending',
-        },
-      ]);
-    }
-
-    // 7. Create Mock Payment record
+    // Prepare the mock payment row for the atomic checkout bundle.
     const vaPrefix =
       paymentMethod === 'va_bca'
         ? '8801'
@@ -399,27 +321,61 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
         : null;
     const vaNumber = vaPrefix ? `${vaPrefix}${Math.floor(1000000000 + Math.random() * 8999999999)}` : null;
 
-    await supabase.from('payments').insert([
-      {
-        order_id: order.id,
+    const admin = createAdminClient();
+    if (!admin) return { error: 'Checkout belum dapat diproses. Konfigurasi server belum tersedia.' };
+
+    const { data: orderId, error: checkoutError } = await admin.rpc('create_checkout_order_bundle', {
+      p_order: {
+        order_number: orderNumber,
+        address_snapshot: {
+          recipient_name: address.recipient_name,
+          phone: address.phone,
+          province: address.province,
+          city: address.city,
+          postal_code: address.postal_code,
+          street_address: address.street_address,
+        },
+        payment_method: paymentMethod,
+        subtotal: subtotalAll,
+        shipping_total: shippingAll,
+        grand_total: grandTotal,
+        expires_at: expiresAt,
+      },
+      p_shop_orders: shopPlans.map((plan) => ({
+        shop_id: plan.shop.id,
+        subtotal: plan.subtotal,
+        shipping_cost: plan.shippingCost,
+        commission_rate: plan.commissionRate,
+        commission_amount: plan.commissionAmount,
+        courier: plan.courier,
+        lines: plan.lines.map((line) => ({
+          product_id: line.productId,
+          recipe_id: line.recipeId,
+          title_snapshot: line.title,
+          kit_type_snapshot: line.kitType,
+          serving_size: line.servingSize,
+          unit_price: line.unitPrice,
+          quantity: line.quantity,
+          line_total: line.unitPrice * line.quantity,
+          weight_gram: line.weightGram,
+        })),
+      })),
+      p_payment: {
         method: paymentMethod,
         amount: grandTotal,
-        status: 'pending',
         va_number: vaNumber,
         qris_payload: paymentMethod === 'qris' ? `ENAKNYO-QRIS-${orderNumber}-${grandTotal}` : null,
       },
-    ]);
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: 'order.created',
-      entity: 'orders',
-      entityId: order.id,
-      afterData: { order_number: orderNumber, grand_total: grandTotal, payment_method: paymentMethod },
+      p_actor_id: user.id,
     });
 
+    if (checkoutError || !orderId) {
+      console.error('createCheckoutAction: checkout bundle RPC failed:', checkoutError);
+      return { error: 'Pesanan dan data pembayarannya gagal dibuat. Silakan coba lagi.' };
+    }
+
     revalidatePath('/orders');
-    return { success: true, orderId: order.id };
+    return { success: true, orderId };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : 'Gagal memproses checkout.' };
   }

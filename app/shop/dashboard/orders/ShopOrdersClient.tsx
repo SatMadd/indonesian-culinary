@@ -10,7 +10,7 @@ import {
 import { formatIDR } from '@/lib/format';
 import { COURIER_OPTIONS, type CourierCode } from '@/lib/constants/indonesia';
 import { firstRelation } from '@/lib/data/relations';
-import { COURIER_SIMULATION_STAGES } from '@/lib/state-machines';
+import { canShipOrder, canShowCourierStepAction, COURIER_SIMULATION_STAGES } from '@/lib/state-machines';
 import {
   AlertCircle,
   CheckCircle2,
@@ -41,7 +41,16 @@ export interface ShopOrderRecord {
       province: string;
       phone: string;
     };
-  };
+  } | Array<{
+    order_number: string;
+    payment_status: string;
+    address_snapshot: {
+      recipient_name: string;
+      city: string;
+      province: string;
+      phone: string;
+    };
+  }> | null;
   order_items: Array<{
     id: string;
     title_snapshot: string;
@@ -245,6 +254,8 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
           {filteredOrders.map((so) => {
             const netEarnings = Number(so.subtotal) - Number(so.commission_amount || 0);
             const shipment = firstRelation(so.shipments);
+            const order = firstRelation(so.orders);
+            if (!order) return null;
             const events = shipment?.shipment_events || [];
             const eventKeys = new Set(events.map((e) => e.status));
             const nextSimStage = COURIER_SIMULATION_STAGES.find((s) => !eventKeys.has(s.key));
@@ -255,18 +266,18 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-xs font-extrabold text-ink">
-                        {so.orders.order_number}
+                        {order.order_number}
                       </span>
                       <span className="px-2 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-bold uppercase">
                         {so.status}
                       </span>
                       <span className="px-2 py-0.5 rounded bg-surface-muted border border-border text-[10px] font-bold uppercase text-ink-muted">
-                        Bayar: {so.orders.payment_status}
+                        Bayar: {order.payment_status}
                       </span>
                     </div>
                     <p className="text-xs text-ink-muted mt-1">
-                      Penerima: {so.orders.address_snapshot.recipient_name} • {so.orders.address_snapshot.city},{' '}
-                      {so.orders.address_snapshot.province}
+                      Penerima: {order.address_snapshot.recipient_name} • {order.address_snapshot.city},{' '}
+                      {order.address_snapshot.province}
                     </p>
                   </div>
                   <div className="text-right text-xs">
@@ -296,6 +307,12 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                   </p>
                 )}
 
+                {!shipment && ['paid', 'confirmed', 'packed', 'shipped'].includes(so.status) && (
+                  <p className="text-xs font-semibold text-accent">
+                    Data pengiriman belum tersedia. Hubungi admin sebelum memproses pesanan ini.
+                  </p>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
                   <span className="text-xs text-ink-muted uppercase font-semibold">
                     Kurir: {so.courier}
@@ -303,7 +320,7 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {so.status === 'paid' && rejectOpenId !== so.id && (
+                    {so.status === 'paid' && shipment && rejectOpenId !== so.id && (
                       <>
                         <button
                           type="button"
@@ -325,7 +342,7 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                       </>
                     )}
 
-                    {so.status === 'confirmed' && rejectOpenId !== so.id && (
+                    {so.status === 'confirmed' && shipment && rejectOpenId !== so.id && (
                       <>
                         <button
                           type="button"
@@ -347,7 +364,7 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                       </>
                     )}
 
-                    {so.status === 'packed' && rejectOpenId !== so.id && (
+                    {so.status === 'packed' && shipment && rejectOpenId !== so.id && (
                       <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={courierInputs[so.id] || so.courier}
@@ -376,7 +393,7 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                         />
                         <button
                           type="button"
-                          disabled={busyId === so.id}
+                          disabled={busyId === so.id || !canShipOrder(so.status, trackingInputs[so.id] || '')}
                           onClick={() => handleTransition(so, 'shipped')}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
                         >
@@ -386,7 +403,7 @@ export default function ShopOrdersClient({ initialOrders }: { initialOrders: Sho
                       </div>
                     )}
 
-                    {so.status === 'shipped' && (
+                    {canShowCourierStepAction(so.status, Boolean(shipment), Boolean(nextSimStage)) && (
                       <button
                         type="button"
                         disabled={busyId === so.id}

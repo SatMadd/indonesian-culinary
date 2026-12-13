@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   assertTransition,
+  canShipOrder,
+  canShowCourierStepAction,
+  canShowDeliveryConfirmation,
   canTransition,
   COURIER_SIMULATION_STAGES,
   getNextCourierSimulationStage,
@@ -178,6 +182,101 @@ test('Phase 4 payout state machine, courier stages, and settlement commission ca
   const netAmount = gross - commissionAmount;
   assert.equal(commissionAmount, 5000);
   assert.equal(netAmount, 95000);
+});
+
+test('Fulfillment action visibility follows the exact prerequisites enforced by the server', () => {
+  assert.equal(canShipOrder('packed', 'ABCD'), true);
+  assert.equal(canShipOrder('packed', ' A '), false);
+  assert.equal(canShipOrder('confirmed', 'ABCD'), false);
+  assert.equal(canShowCourierStepAction('shipped', true, true), true);
+  assert.equal(canShowCourierStepAction('shipped', false, true), false);
+  assert.equal(canShowCourierStepAction('shipped', true, false), false);
+  assert.equal(canShowCourierStepAction('delivered', true, true), false);
+  assert.equal(canShowDeliveryConfirmation('delivered', 'delivered'), true);
+  assert.equal(canShowDeliveryConfirmation('delivered', 'shipped'), false);
+  assert.equal(canShowDeliveryConfirmation('completed', 'delivered'), false);
+});
+
+test('Atomic lifecycle RPC source keeps related rows, audit, and notifications in one transaction', () => {
+  const migration = readFileSync('supabase/migrations/0012_atomic_order_lifecycle.sql', 'utf8');
+  const cancelMigration = readFileSync('supabase/migrations/0006_phase4_fulfillment_payouts_reviews.sql', 'utf8');
+  const functionBody = (name: string) => {
+    const start = migration.indexOf(`FUNCTION public.${name}(`);
+    assert.notEqual(start, -1, `${name} exists in migration 0012`);
+    const end = migration.indexOf('$$;', start);
+    assert.notEqual(end, -1, `${name} has a complete function body`);
+    return migration.slice(start, end);
+  };
+
+  const courier = functionBody('advance_courier_step');
+  for (const fragment of [
+    "'picked_up', 'in_transit', 'out_for_delivery', 'delivered'",
+    'UPDATE public.shipments',
+    'UPDATE public.shop_orders',
+    'INSERT INTO public.shipment_events',
+    'INSERT INTO public.audit_logs',
+    'INSERT INTO public.notifications',
+  ]) assert.ok(courier.includes(fragment), `courier RPC includes ${fragment}`);
+
+  const completion = functionBody('confirm_order_received');
+  for (const fragment of [
+    "v_shipment.status <> 'delivered'",
+    'UPDATE public.shop_orders',
+    'PERFORM public.settle_shop_order',
+    'INSERT INTO public.shipment_events',
+    'INSERT INTO public.audit_logs',
+    'INSERT INTO public.notifications',
+  ]) assert.ok(completion.includes(fragment), `completion RPC includes ${fragment}`);
+
+  const payout = functionBody('process_shop_payout');
+  assert.ok(payout.includes('UPDATE public.payout_ledger'));
+  assert.ok(payout.includes('UPDATE public.payouts'));
+  assert.ok(payout.includes('INSERT INTO public.audit_logs'));
+  assert.ok(payout.includes('INSERT INTO public.notifications'));
+
+  const review = functionBody('submit_verified_order_review');
+  assert.ok(review.includes("v_so.status <> 'completed'"));
+  assert.ok(review.includes('INSERT INTO public.shop_reviews'));
+  assert.ok(review.includes('INSERT INTO public.audit_logs'));
+  assert.ok(review.includes('INSERT INTO public.notifications'));
+
+  const cancellation = functionBody('cancel_paid_shop_order_checked');
+  assert.ok(cancellation.includes('Data pengiriman untuk pesanan ini tidak ditemukan'));
+  assert.ok(cancellation.includes('Data pembayaran pesanan tidak ditemukan'));
+  assert.ok(cancellation.includes('public.cancel_paid_shop_order'));
+
+  const mockPayment = functionBody('set_mock_payment_outcome');
+  assert.ok(mockPayment.includes('UPDATE public.orders'));
+  assert.ok(mockPayment.includes('UPDATE public.payments'));
+  assert.ok(mockPayment.includes('INSERT INTO public.audit_logs'));
+  assert.ok(mockPayment.includes('INSERT INTO public.notifications'));
+
+  const checkout = functionBody('create_checkout_order_bundle');
+  for (const fragment of [
+    'INSERT INTO public.orders',
+    'INSERT INTO public.shop_orders',
+    'INSERT INTO public.order_items',
+    'INSERT INTO public.shipments',
+    'INSERT INTO public.payments',
+    'INSERT INTO public.audit_logs',
+  ]) assert.ok(checkout.includes(fragment), `checkout RPC includes ${fragment}`);
+
+  const confirmPayment = functionBody('confirm_mock_payment_checked');
+  for (const fragment of [
+    'Data pembayaran pesanan tidak ditemukan',
+    'Rincian pesanan toko tidak ditemukan',
+    'data pengiriman belum lengkap',
+    'public.confirm_mock_payment',
+  ]) assert.ok(confirmPayment.includes(fragment), `checked payment RPC includes ${fragment}`);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.confirm_mock_payment_checked\(uuid, uuid, text\) FROM PUBLIC, anon/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.confirm_mock_payment_checked\(uuid, uuid, text\) TO authenticated, service_role/);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.cancel_paid_shop_order_checked\(uuid, text, uuid\) FROM PUBLIC, anon/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.cancel_paid_shop_order_checked\(uuid, text, uuid\) TO authenticated, service_role/);
+
+  const cancel = cancelMigration.slice(cancelMigration.indexOf('FUNCTION public.cancel_paid_shop_order('));
+  for (const fragment of ['INSERT INTO public.refunds', 'UPDATE public.products', 'UPDATE public.payments', 'INSERT INTO public.shipment_events', 'INSERT INTO public.notifications', 'INSERT INTO public.audit_logs']) {
+    assert.ok(cancel.includes(fragment), `refund RPC includes ${fragment}`);
+  }
 });
 
 test('PostgREST one-to-one relationships normalize object and array response shapes', () => {

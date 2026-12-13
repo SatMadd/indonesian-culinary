@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { confirmDeliveryReceivedAction, submitOrderItemReviewAction } from './actions';
 import { formatIDR } from '@/lib/format';
 import { firstRelation } from '@/lib/data/relations';
+import { canShowDeliveryConfirmation } from '@/lib/state-machines';
 import type { ShopReview } from '@/types';
 import {
   ArrowLeft,
@@ -431,7 +432,7 @@ export default function OrderDetailClient({
                 <span className="font-mono font-bold text-ink">{formatIDR(Number(so.shipping_cost))}</span>
               </div>
 
-              {so.status === 'delivered' && (
+              {canShowDeliveryConfirmation(so.status, shipment?.status ?? null) && (
                 <button
                   type="button"
                   disabled={busyId === so.id}

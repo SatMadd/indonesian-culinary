@@ -3,8 +3,6 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { requireApprovedShop } from '@/lib/auth/guards';
-import { writeAuditLog } from '@/lib/audit';
-import { createNotification } from '@/lib/notifications';
 import { COURIER_OPTIONS, type CourierCode } from '@/lib/constants/indonesia';
 import { firstRelation } from '@/lib/data/relations';
 import {
@@ -38,14 +36,22 @@ export async function updateShopOrderStatusAction(rawInput: z.infer<typeof Updat
       return { error: 'Nomor resi wajib diisi minimal 4 karakter saat mengirim pesanan.' };
     }
 
-    const { data: so } = await supabase
+    const { data: so, error: soError } = await supabase
       .from('shop_orders')
-      .select('id, order_id, shop_id, status, courier, orders!inner(user_id, order_number)')
+      .select('id, order_id, shop_id, status, courier, orders!inner(user_id, order_number), shipments(id)')
       .eq('id', shopOrderId)
       .eq('shop_id', shop.id)
       .maybeSingle();
 
+    if (soError) {
+      console.error('updateShopOrderStatusAction: gagal membaca shop order:', soError);
+      return { error: 'Gagal membaca data pesanan toko.' };
+    }
     if (!so) return { error: 'Pesanan toko tidak ditemukan.' };
+
+    const shipment = firstRelation(
+      so.shipments as unknown as { id: string } | Array<{ id: string }> | null,
+    );
 
     // Cancelling a paid/confirmed/packed order triggers mock refund + stock restoration via RPC
     if (nextStatus === 'cancelled') {
@@ -54,7 +60,7 @@ export async function updateShopOrderStatusAction(rawInput: z.infer<typeof Updat
       }
 
       if (['paid', 'confirmed', 'packed'].includes(so.status)) {
-        const { error: rpcErr } = await supabase.rpc('cancel_paid_shop_order', {
+        const { error: rpcErr } = await supabase.rpc('cancel_paid_shop_order_checked', {
           p_shop_order_id: shopOrderId,
           p_reason: reason.trim(),
           p_actor_id: user.id,
@@ -69,6 +75,12 @@ export async function updateShopOrderStatusAction(rawInput: z.infer<typeof Updat
       }
     }
 
+    const effectiveCourier = (courier as CourierCode | undefined) || so.courier;
+    if (!['confirmed', 'packed', 'shipped'].includes(nextStatus)) {
+      return { error: 'Status ini hanya dapat diperbarui melalui alur pengiriman.' };
+    }
+    if (!shipment) return { error: 'Data pengiriman untuk pesanan ini tidak ditemukan.' };
+
     assertTransition(
       SHOP_ORDER_TRANSITIONS,
       so.status as ShopOrderStatus,
@@ -76,90 +88,17 @@ export async function updateShopOrderStatusAction(rawInput: z.infer<typeof Updat
       'pesanan toko',
     );
 
-    const effectiveCourier = (courier as CourierCode | undefined) || so.courier;
-    const now = new Date().toISOString();
-    const updatePayload: Record<string, unknown> = { status: nextStatus };
-
-    if (nextStatus === 'shipped') {
-      updatePayload.tracking_number = trackingNumber;
-      updatePayload.courier = effectiveCourier;
-    }
-    if (nextStatus === 'delivered') {
-      updatePayload.delivered_at = now;
-    }
-
-    const { error } = await supabase
-      .from('shop_orders')
-      .update(updatePayload)
-      .eq('id', shopOrderId)
-      .eq('shop_id', shop.id);
-
-    if (error) return { error: error.message };
-
-    const { data: shipment } = await supabase
-      .from('shipments')
-      .select('id')
-      .eq('shop_order_id', shopOrderId)
-      .maybeSingle();
-
-    if (shipment) {
-      const shipUpdate: Record<string, unknown> = {};
-      let desc = '';
-
-      if (nextStatus === 'confirmed') desc = `Pesanan diterima dan dikonfirmasi oleh ${shop.name}.`;
-      if (nextStatus === 'packed') {
-        shipUpdate.status = 'packed';
-        desc = `Meal-kit sedang dikemas oleh ${shop.name}.`;
-      }
-      if (nextStatus === 'shipped') {
-        shipUpdate.status = 'shipped';
-        shipUpdate.courier = effectiveCourier;
-        shipUpdate.tracking_number = trackingNumber;
-        shipUpdate.shipped_at = now;
-        desc = `Paket diserahkan ke kurir (${effectiveCourier.toUpperCase()}) dengan resi ${trackingNumber}.`;
-      }
-      if (nextStatus === 'delivered') {
-        shipUpdate.status = 'delivered';
-        shipUpdate.delivered_at = now;
-        desc = 'Paket telah tiba di alamat tujuan.';
-      }
-      if (nextStatus === 'cancelled') {
-        desc = `Pesanan dibatalkan: ${reason || '-'}`;
-      }
-
-      if (Object.keys(shipUpdate).length > 0) {
-        await supabase.from('shipments').update(shipUpdate).eq('id', shipment.id);
-      }
-      if (desc) {
-        await supabase.from('shipment_events').insert([
-          {
-            shipment_id: shipment.id,
-            status: nextStatus,
-            description: desc,
-            location: shop.city,
-          },
-        ]);
-      }
-    }
-
-    const orderInfo = so.orders as unknown as { user_id: string; order_number: string };
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: `shop_order.${nextStatus}`,
-      entity: 'shop_orders',
-      entityId: shopOrderId,
-      beforeData: { status: so.status },
-      afterData: { status: nextStatus, courier: effectiveCourier, tracking_number: trackingNumber || null },
+    const { error: transitionError } = await supabase.rpc('update_shop_fulfillment', {
+      p_shop_order_id: shopOrderId,
+      p_next_status: nextStatus,
+      p_tracking_number: trackingNumber || null,
+      p_courier: effectiveCourier,
+      p_actor_id: user.id,
     });
-
-    await createNotification({
-      userId: orderInfo.user_id,
-      title: `Update Pesanan ${orderInfo.order_number}`,
-      message: `Pesanan dari ${shop.name} kini berstatus "${nextStatus}".`,
-      type: nextStatus === 'cancelled' ? 'warning' : 'info',
-      link: `/orders/${so.order_id}`,
-    });
+    if (transitionError) {
+      console.error('updateShopOrderStatusAction: fulfillment RPC failed:', transitionError);
+      return { error: transitionError.message || 'Gagal memperbarui status dan data pengiriman pesanan.' };
+    }
 
     revalidatePath('/shop/dashboard/orders');
     revalidatePath('/shop/dashboard');
@@ -177,7 +116,7 @@ export async function simulateCourierStepAction(shopOrderId: string) {
 
     const { data: so, error: orderError } = await supabase
       .from('shop_orders')
-      .select('id, order_id, status, courier, orders!inner(user_id, order_number), shipments(id, shipment_events(status))')
+      .select('id, order_id, status, courier, shipments(id, shipment_events(status))')
       .eq('id', id)
       .eq('shop_id', shop.id)
       .maybeSingle();
@@ -198,74 +137,15 @@ export async function simulateCourierStepAction(shopOrderId: string) {
     const nextStage = getNextCourierSimulationStage((shipment.shipment_events || []).map((e) => e.status));
     if (!nextStage) return { error: 'Semua tahap simulasi kurir sudah selesai.' };
 
-    const now = new Date().toISOString();
-    if (nextStage.key === 'delivered') {
-      const { data: updatedShipment, error: shipmentError } = await supabase
-        .from('shipments')
-        .update({ status: 'delivered', delivered_at: now })
-        .eq('id', shipment.id)
-        .select('id')
-        .maybeSingle();
-
-      if (shipmentError || !updatedShipment) {
-        console.error('simulateCourierStepAction: gagal memperbarui shipments:', shipmentError);
-        return { error: shipmentError?.message || 'Data pengiriman tidak dapat diperbarui.' };
-      }
-
-      const { data: updatedShopOrder, error: shopOrderError } = await supabase
-        .from('shop_orders')
-        .update({ status: 'delivered', delivered_at: now })
-        .eq('id', id)
-        .eq('shop_id', shop.id)
-        .select('id')
-        .maybeSingle();
-
-      if (shopOrderError || !updatedShopOrder) {
-        console.error('simulateCourierStepAction: gagal memperbarui shop_orders:', shopOrderError);
-        return { error: shopOrderError?.message || 'Status pesanan toko tidak dapat diperbarui.' };
-      }
-    }
-
-    const { error: eventError } = await supabase.from('shipment_events').insert([
-      {
-        shipment_id: shipment.id,
-        status: nextStage.key,
-        description: `[Simulasi ${so.courier.toUpperCase()}] ${nextStage.description}`,
-        location: nextStage.key === 'delivered' ? 'Alamat Penerima' : shop.city,
-      },
-    ]);
-    if (eventError) {
-      console.error('simulateCourierStepAction: gagal mencatat shipment event:', eventError);
-      return { error: eventError.message || 'Gagal mencatat riwayat pengiriman.' };
-    }
-
-    const orderInfo = so.orders as unknown as { user_id: string; order_number: string };
-
-    if (nextStage.key === 'delivered') {
-      await createNotification({
-        userId: orderInfo.user_id,
-        title: `Paket Tiba (${orderInfo.order_number})`,
-        message: `Paket dari ${shop.name} telah tiba! Silakan klik "Pesanan Diterima" pada detail pesanan.`,
-        type: 'success',
-        link: `/orders/${so.order_id}`,
-      });
-    } else {
-      await createNotification({
-        userId: orderInfo.user_id,
-        title: `Pelacakan ${orderInfo.order_number}`,
-        message: `${nextStage.label}: ${nextStage.description}`,
-        type: 'info',
-        link: `/orders/${so.order_id}`,
-      });
-    }
-
-    await writeAuditLog({
-      actorId: user.id,
-      action: `shipment.simulated_${nextStage.key}`,
-      entity: 'shop_orders',
-      entityId: id,
-      afterData: { stage: nextStage.key },
+    const { error: stepError } = await supabase.rpc('advance_courier_step', {
+      p_shop_order_id: id,
+      p_stage: nextStage.key,
+      p_actor_id: user.id,
     });
+    if (stepError) {
+      console.error('simulateCourierStepAction: courier step RPC failed:', stepError);
+      return { error: stepError.message || 'Gagal mencatat tahap pengiriman beserta riwayatnya.' };
+    }
 
     revalidatePath('/shop/dashboard/orders');
     revalidatePath(`/orders/${so.order_id}`);

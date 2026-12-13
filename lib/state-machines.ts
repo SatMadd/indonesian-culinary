@@ -83,6 +83,22 @@ export function getNextCourierSimulationStage(existingStatuses: Iterable<string>
   return COURIER_SIMULATION_STAGES.find((stage) => !existing.has(stage.key)) ?? null;
 }
 
+export function canShowCourierStepAction(
+  shopOrderStatus: string,
+  hasShipment: boolean,
+  hasNextStage: boolean,
+) {
+  return shopOrderStatus === 'shipped' && hasShipment && hasNextStage;
+}
+
+export function canShowDeliveryConfirmation(shopOrderStatus: string, shipmentStatus: string | null) {
+  return shopOrderStatus === 'delivered' && shipmentStatus === 'delivered';
+}
+
+export function canShipOrder(shopOrderStatus: string, trackingNumber: string) {
+  return shopOrderStatus === 'packed' && trackingNumber.trim().length >= 4;
+}
+
 export function canTransition<T extends string>(
   table: Record<T, readonly T[]>,
   from: T,
