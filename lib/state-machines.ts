@@ -1,4 +1,4 @@
-export type ShopStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+export type ShopStatus = 'pending' | 'approved' | 'rejected' | 'suspended' | 'closed';
 export type RecipeStatus = 'pending' | 'approved' | 'rejected';
 export type OrderPaymentStatus = 'unpaid' | 'paid' | 'failed' | 'expired' | 'refunded';
 export type ShopOrderStatus =
@@ -14,9 +14,10 @@ export type ShopOrderStatus =
 
 export const SHOP_STATUS_TRANSITIONS: Record<ShopStatus, readonly ShopStatus[]> = {
   pending: ['approved', 'rejected'],
-  approved: ['suspended'],
+  approved: ['suspended', 'closed'],
   rejected: ['pending'],
-  suspended: ['approved'],
+  suspended: ['approved', 'closed'],
+  closed: ['pending'],
 };
 
 export const RECIPE_STATUS_TRANSITIONS: Record<RecipeStatus, readonly RecipeStatus[]> = {

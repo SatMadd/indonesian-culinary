@@ -1,8 +1,8 @@
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import ShopOrdersClient, { type ShopOrderRecord } from './ShopOrdersClient';
 
 export default async function ShopOrdersPage() {
-  const { supabase, shop } = await requireApprovedShop();
+  const { supabase, shop } = await requireShopAccess();
 
   const { data: shopOrders } = await supabase
     .from('shop_orders')

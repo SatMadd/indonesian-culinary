@@ -126,3 +126,11 @@
   - `0003_phase2_products_shops.sql`, `0004_phase3_cart_orders_payment.sql`, `0006_phase4_fulfillment_payouts_reviews.sql`: Qualified `products.status`, `orders.id`, `shop_reviews.*` inside RLS subqueries; kept `v_shop_average_rating.avg_rating` type as `numeric` so `0006` cleanly replaces `0005`'s view.
   - `supabase/seed.sql` & `supabase/seed_repair.sql`: Wrapped `ingredients`/`steps` in `to_jsonb(ARRAY[...])`, guarded `NULL` `image_url`, fixed `v_max_per_shop integer := 6` typo (`integera`), and wrapped `ORDER BY` expressions in a subquery `cand`.
   - `supabase/diagnostics/recipes_check.sql`: Replaced `array_length(r.ingredients, 1)` with `jsonb_array_length(r.ingredients::jsonb)`.
+
+---
+
+## Shop Lifecycle & RLS Infinite Recursion Fix (`0009` & `0010`)
+- **Migrations Added**:
+  - `supabase/migrations/0009_fix_rls_and_shop_lifecycle.sql`: Breaks `orders` ↔ `shop_orders` RLS recursion with `SECURITY DEFINER STABLE` helpers (`is_order_customer`, `is_shop_owner_of`, `is_shop_order_customer`, `is_shop_order_owner`), adds shop lifecycle columns & `closed` state, transactional `transition_shop_status` / `get_shop_closure_eligibility` / `delete_shop_permanently` / `admin_force_deactivate_product` RPCs, `profiles.role` audit trigger, `auth.users` signup trigger, anti-self-purchase & closed/holiday enforcement.
+  - `supabase/migrations/0010_repair_shop_lifecycle_data.sql`: Idempotent data repair moving suspended shop `"Toko saya"` reason `"wagu"` to `suspension_reason`, synchronizing `profiles.role` with shop statuses, and backfilling default `shipping_settings` and `shop_payment_settings`.
+- **SQL Validation**: Entire chain (`0001` → `0010` → `seed.sql` → `seed_repair.sql`) runs idempotently **twice in a row** on native PostgreSQL (`embedded-postgres`), verifying RLS policies for customer, owner, and admin plus state transitions and closure blockers.

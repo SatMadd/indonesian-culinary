@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import Link from 'next/link';
 import {
   approveRecipe,
   rejectRecipe,
@@ -10,8 +11,10 @@ import {
   rejectShop,
   suspendShop,
   reactivateShop,
+  forceCloseShopAction,
   getShopDocumentSignedUrl,
 } from './actions';
+import ShopDocumentViewerModal from '@/components/ShopDocumentViewerModal';
 import {
   processPayoutAction,
   toggleUserSuspensionAction,
@@ -40,8 +43,23 @@ import {
   Percent,
   Users,
   ScrollText,
+  Search,
+  Star,
+  Ban,
+  Eye,
 } from 'lucide-react';
-import type { AuditLog, PayoutRequest, Recipe, Shop, UserRole } from '@/types';
+import type { AuditLog, PayoutRequest, Recipe, Shop, ShopDocument, UserRole } from '@/types';
+
+export interface AdminShopKpi {
+  shopId: string;
+  productsCount: number;
+  activeProductsCount: number;
+  ordersCount: number;
+  gmv: number;
+  avgRating: number | null;
+  reviewsCount: number;
+  lastActivityAt: string | null;
+}
 
 export interface ChangeRequestRecord {
   id: number;
@@ -87,6 +105,8 @@ interface AdminDashboardClientProps {
   pendingRequests: ChangeRequestRecord[];
   pendingShops: Shop[];
   activeShops: Shop[];
+  allShops: Shop[];
+  shopKpis: Record<string, AdminShopKpi>;
   allOrders: AdminOrderSummary[];
   payouts: PayoutRequest[];
   defaultCommissionRate: number;
@@ -94,13 +114,15 @@ interface AdminDashboardClientProps {
   auditLogs: AuditLog[];
 }
 
-type AdminTab = 'shops' | 'recipes' | 'requests' | 'orders' | 'payouts' | 'commission' | 'users' | 'audit';
+type AdminTab = 'shops' | 'all-shops' | 'recipes' | 'requests' | 'orders' | 'payouts' | 'commission' | 'users' | 'audit';
 
 export default function AdminDashboardClient({
   pendingRecipes: initialRecipes,
   pendingRequests: initialRequests,
   pendingShops: initialPendingShops,
   activeShops: initialActiveShops,
+  allShops: initialAllShops,
+  shopKpis,
   allOrders,
   payouts: initialPayouts,
   defaultCommissionRate: initialDefaultRate,
@@ -111,10 +133,27 @@ export default function AdminDashboardClient({
   const [requests, setRequests] = useState<ChangeRequestRecord[]>(initialRequests);
   const [pendingShops, setPendingShops] = useState<Shop[]>(initialPendingShops);
   const [activeShops, setActiveShops] = useState<Shop[]>(initialActiveShops);
+  const [shopsList, setShopsList] = useState<Shop[]>(initialAllShops);
   const [payouts, setPayouts] = useState<PayoutRequest[]>(initialPayouts);
   const [users, setUsers] = useState<AdminUserRecord[]>(initialUsers);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('shops');
+
+  // Shop monitoring filters & modals
+  const [shopSearch, setShopSearch] = useState('');
+  const [shopStatusFilter, setShopStatusFilter] = useState<'all' | Shop['status']>('all');
+  const [shopProvinceFilter, setShopProvinceFilter] = useState('all');
+  const [shopOriginFilter, setShopOriginFilter] = useState<'all' | 'real' | 'seed'>('all');
+  const [forceCloseShopId, setForceCloseShopId] = useState<string | null>(null);
+  const [forceCloseReason, setForceCloseReason] = useState('');
+  const [reactivateShopId, setReactivateShopId] = useState<string | null>(null);
+  const [reactivateReason, setReactivateReason] = useState('');
+  const [docPreview, setDocPreview] = useState<{
+    document: ShopDocument;
+    signedUrl: string;
+    isPdf: boolean;
+    fileName: string;
+  } | null>(null);
 
   // Recipe / Shop rejection state
   const [recipeRejectId, setRecipeRejectId] = useState<number | null>(null);
@@ -144,6 +183,30 @@ export default function AdminDashboardClient({
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
+
+  const provinces = useMemo(
+    () => Array.from(new Set(shopsList.map((s) => s.province).filter(Boolean))).sort(),
+    [shopsList],
+  );
+
+  const filteredShops = useMemo(() => {
+    const q = shopSearch.trim().toLowerCase();
+    return shopsList.filter((s) => {
+      if (shopStatusFilter !== 'all' && s.status !== shopStatusFilter) return false;
+      if (shopProvinceFilter !== 'all' && s.province !== shopProvinceFilter) return false;
+      if (shopOriginFilter === 'seed' && !s.is_seed) return false;
+      if (shopOriginFilter === 'real' && s.is_seed) return false;
+      if (q) {
+        const match =
+          s.name.toLowerCase().includes(q) ||
+          s.city.toLowerCase().includes(q) ||
+          s.province.toLowerCase().includes(q) ||
+          s.slug.toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      return true;
+    });
+  }, [shopsList, shopSearch, shopStatusFilter, shopProvinceFilter, shopOriginFilter]);
 
   const filteredOrders = useMemo(() => {
     if (orderStatusFilter === 'all') return allOrders;
@@ -237,6 +300,9 @@ export default function AdminDashboardClient({
     else {
       setPendingShops((prev) => prev.filter((s) => s.id !== shop.id));
       setActiveShops((prev) => [{ ...shop, status: 'approved' }, ...prev]);
+      setShopsList((prev) =>
+        prev.map((s) => (s.id === shop.id ? { ...s, status: 'approved', rejection_reason: null } : s)),
+      );
       setShopRates((prev) => ({ ...prev, [shop.id]: Number(shop.commission_rate ?? 5) }));
       setActionSuccess(`Toko "${shop.name}" disetujui.`);
     }
@@ -252,6 +318,11 @@ export default function AdminDashboardClient({
     if (res.error) setActionError(res.error);
     else {
       setPendingShops((prev) => prev.filter((s) => s.id !== shopRejectId));
+      setShopsList((prev) =>
+        prev.map((s) =>
+          s.id === shopRejectId ? { ...s, status: 'rejected', rejection_reason: shopReason } : s,
+        ),
+      );
       setShopRejectId(null);
       setShopReason('');
       setActionSuccess('Pengajuan toko ditolak.');
@@ -269,7 +340,12 @@ export default function AdminDashboardClient({
     else {
       setActiveShops((prev) =>
         prev.map((s) =>
-          s.id === suspendShopId ? { ...s, status: 'suspended', rejection_reason: suspendReason } : s,
+          s.id === suspendShopId ? { ...s, status: 'suspended', suspension_reason: suspendReason } : s,
+        ),
+      );
+      setShopsList((prev) =>
+        prev.map((s) =>
+          s.id === suspendShopId ? { ...s, status: 'suspended', suspension_reason: suspendReason } : s,
         ),
       );
       setSuspendShopId(null);
@@ -279,31 +355,84 @@ export default function AdminDashboardClient({
     setPendingActionId(null);
   };
 
-  const handleReactivateShop = async (shop: Shop) => {
-    if (pendingActionId) return;
+  const handleReactivateShopSubmit = async (e: React.FormEvent, shop: Shop) => {
+    e.preventDefault();
+    if (pendingActionId || !reactivateReason.trim()) return;
     setPendingActionId(`shop-reactivate-${shop.id}`);
     clearFeedback();
-    const res = await reactivateShop(shop.id);
+    const res = await reactivateShop(shop.id, reactivateReason);
     if (res.error) setActionError(res.error);
     else {
       setActiveShops((prev) =>
         prev.map((s) =>
-          s.id === shop.id ? { ...s, status: 'approved', rejection_reason: null } : s,
+          s.id === shop.id ? { ...s, status: 'approved', suspension_reason: null } : s,
         ),
       );
+      setShopsList((prev) =>
+        prev.map((s) =>
+          s.id === shop.id ? { ...s, status: 'approved', suspension_reason: null } : s,
+        ),
+      );
+      setReactivateShopId(null);
+      setReactivateReason('');
       setActionSuccess(`Toko "${shop.name}" diaktifkan kembali.`);
     }
     setPendingActionId(null);
   };
 
-  const handleOpenDoc = async (fileUrl: string) => {
+  const handleForceCloseShopSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forceCloseShopId || !forceCloseReason.trim() || pendingActionId) return;
+    setPendingActionId(`shop-force-close-${forceCloseShopId}`);
     clearFeedback();
-    const res = await getShopDocumentSignedUrl(fileUrl);
+    const res = await forceCloseShopAction(forceCloseShopId, forceCloseReason);
+    if (res.error) setActionError(res.error);
+    else {
+      setActiveShops((prev) => prev.filter((s) => s.id !== forceCloseShopId));
+      setShopsList((prev) =>
+        prev.map((s) =>
+          s.id === forceCloseShopId ? { ...s, status: 'closed', closed_reason: forceCloseReason } : s,
+        ),
+      );
+      setForceCloseShopId(null);
+      setForceCloseReason('');
+      setActionSuccess('Toko berhasil ditutup paksa dan produk dinonaktifkan.');
+    }
+    setPendingActionId(null);
+  };
+
+  const handleOpenDoc = async (doc: ShopDocument) => {
+    clearFeedback();
+    setPendingActionId(`doc-${doc.id}`);
+    const res = await getShopDocumentSignedUrl(doc.file_url);
+    setPendingActionId(null);
     if (res.error || !res.url) {
       setActionError(res.error || 'Gagal membuka dokumen');
       return;
     }
-    window.open(res.url, '_blank', 'noopener,noreferrer');
+    setDocPreview({
+      document: doc,
+      signedUrl: res.url,
+      isPdf: Boolean(res.isPdf),
+      fileName: res.fileName || doc.file_url,
+    });
+  };
+
+  const handleDocStatusUpdated = (docId: string, status: 'approved' | 'rejected') => {
+    const patchDocs = (list: Shop[]) =>
+      list.map((s) => ({
+        ...s,
+        shop_documents: (s.shop_documents ?? []).map((d) =>
+          d.id === docId ? { ...d, status } : d,
+        ),
+      }));
+    setPendingShops(patchDocs);
+    setShopsList(patchDocs);
+    setActionSuccess(
+      status === 'approved'
+        ? 'Dokumen toko ditandai valid.'
+        : 'Permintaan unggah ulang dokumen telah dikirim ke pemilik toko.',
+    );
   };
 
   const handlePayoutAction = async (
@@ -417,6 +546,7 @@ export default function AdminDashboardClient({
 
   const tabs: Array<{ id: AdminTab; label: string }> = [
     { id: 'shops', label: `Verifikasi Toko (${pendingShops.length})` },
+    { id: 'all-shops', label: `Toko (${shopsList.length})` },
     { id: 'recipes', label: `Moderasi Resep (${recipes.length})` },
     { id: 'requests', label: `Usulan Edit (${requests.length})` },
     { id: 'orders', label: `Pesanan (${allOrders.length})` },
@@ -507,7 +637,14 @@ export default function AdminDashboardClient({
                     </div>
 
                     {shopRejectId !== shop.id && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/admin/shops/${shop.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-border bg-surface hover:border-primary text-xs font-bold text-ink"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-primary" />
+                          <span>Detail</span>
+                        </Link>
                         <button
                           onClick={() => handleApproveShop(shop)}
                           disabled={!!pendingActionId}
@@ -542,11 +679,27 @@ export default function AdminDashboardClient({
                           <button
                             key={doc.id}
                             type="button"
-                            onClick={() => handleOpenDoc(doc.file_url)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-border hover:border-primary text-xs font-semibold text-ink cursor-pointer"
+                            disabled={pendingActionId === `doc-${doc.id}`}
+                            onClick={() => handleOpenDoc(doc)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface border border-border hover:border-primary text-xs font-semibold text-ink cursor-pointer disabled:opacity-60"
                           >
-                            <FileText className="w-3.5 h-3.5 text-primary" />
+                            {pendingActionId === `doc-${doc.id}` ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5 text-primary" />
+                            )}
                             <span className="uppercase">{doc.type}</span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                doc.status === 'approved'
+                                  ? 'bg-primary/15 text-primary'
+                                  : doc.status === 'rejected'
+                                  ? 'bg-accent/15 text-accent'
+                                  : 'bg-secondary/15 text-secondary'
+                              }`}
+                            >
+                              {doc.status}
+                            </span>
                             <ExternalLink className="w-3 h-3 text-ink-muted" />
                           </button>
                         ))}
@@ -616,27 +769,68 @@ export default function AdminDashboardClient({
                           {shop.city}, {shop.province}
                         </p>
                       </div>
-                      {shop.status === 'approved' && suspendShopId !== shop.id && (
-                        <button
-                          onClick={() => setSuspendShopId(shop.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-accent text-[11px] font-bold text-ink-muted hover:text-accent cursor-pointer"
+                      <div className="flex items-center gap-2">
+                        <Link
+                          href={`/admin/shops/${shop.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-primary text-[11px] font-bold text-ink"
                         >
-                          <ShieldAlert className="w-3.5 h-3.5" />
-                          <span>Tangguhkan</span>
-                        </button>
-                      )}
-                      {shop.status === 'suspended' && (
-                        <button
-                          type="button"
-                          disabled={!!pendingActionId}
-                          onClick={() => handleReactivateShop(shop)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-primary/40 hover:bg-primary/10 text-[11px] font-bold text-primary cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Aktifkan Kembali</span>
-                        </button>
-                      )}
+                          <Eye className="w-3.5 h-3.5 text-primary" />
+                          <span>Detail</span>
+                        </Link>
+                        {shop.status === 'approved' && suspendShopId !== shop.id && (
+                          <button
+                            onClick={() => setSuspendShopId(shop.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-accent text-[11px] font-bold text-ink-muted hover:text-accent cursor-pointer"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>Tangguhkan</span>
+                          </button>
+                        )}
+                        {shop.status === 'suspended' && reactivateShopId !== shop.id && (
+                          <button
+                            type="button"
+                            disabled={!!pendingActionId}
+                            onClick={() => setReactivateShopId(shop.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-primary/40 hover:bg-primary/10 text-[11px] font-bold text-primary cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Aktifkan Kembali</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
+
+                    {reactivateShopId === shop.id && (
+                      <form
+                        onSubmit={(e) => handleReactivateShopSubmit(e, shop)}
+                        className="flex flex-col gap-2 pt-2 border-t border-border"
+                      >
+                        <input
+                          type="text"
+                          required
+                          minLength={5}
+                          placeholder="Alasan aktivasi kembali..."
+                          value={reactivateReason}
+                          onChange={(e) => setReactivateReason(e.target.value)}
+                          className="h-9 px-3 rounded-lg border border-border bg-bg text-xs text-ink"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button type="submit" className="px-3 py-1 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">
+                            Konfirmasi Aktifkan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReactivateShopId(null);
+                              setReactivateReason('');
+                            }}
+                            className="px-3 py-1 rounded-lg border border-border text-xs text-ink-muted cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </form>
+                    )}
 
                     {suspendShopId === shop.id && (
                       <form onSubmit={handleSuspendShopSubmit} className="flex flex-col gap-2 pt-2 border-t border-border">
@@ -668,6 +862,292 @@ export default function AdminDashboardClient({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 1B: Monitoring Semua Toko */}
+      {activeTab === 'all-shops' && (
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-bold text-ink uppercase tracking-wider flex items-center gap-2">
+              <Store className="w-4 h-4 text-primary" />
+              Direktori & Monitoring Toko ({filteredShops.length} / {shopsList.length})
+            </h2>
+          </div>
+
+          {/* Filter bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-surface border border-border rounded-2xl p-4">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Cari nama, kota, slug..."
+                value={shopSearch}
+                onChange={(e) => setShopSearch(e.target.value)}
+                className="w-full h-9 pl-8 pr-3 rounded-xl border border-border bg-bg text-xs text-ink"
+              />
+            </div>
+
+            <select
+              value={shopStatusFilter}
+              onChange={(e) => setShopStatusFilter(e.target.value as 'all' | Shop['status'])}
+              className="h-9 px-3 rounded-xl border border-border bg-bg text-xs text-ink"
+            >
+              <option value="all">Semua Status</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved (Aktif)</option>
+              <option value="suspended">Suspended (Ditangguhkan)</option>
+              <option value="rejected">Rejected (Ditolak)</option>
+              <option value="closed">Closed (Ditutup)</option>
+            </select>
+
+            <select
+              value={shopProvinceFilter}
+              onChange={(e) => setShopProvinceFilter(e.target.value)}
+              className="h-9 px-3 rounded-xl border border-border bg-bg text-xs text-ink"
+            >
+              <option value="all">Semua Provinsi</option>
+              {provinces.map((prov) => (
+                <option key={prov} value={prov}>
+                  {prov}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={shopOriginFilter}
+              onChange={(e) => setShopOriginFilter(e.target.value as 'all' | 'real' | 'seed')}
+              className="h-9 px-3 rounded-xl border border-border bg-bg text-xs text-ink"
+            >
+              <option value="all">Seed & Toko Asli</option>
+              <option value="real">Toko Pendaftar Asli</option>
+              <option value="seed">Seed Demo</option>
+            </select>
+          </div>
+
+          {filteredShops.length === 0 ? (
+            <div className="bg-surface border border-border rounded-2xl p-10 text-center text-xs text-ink-muted">
+              Tidak ada toko yang cocok dengan filter.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {filteredShops.map((shop) => {
+                const kpi = shopKpis[shop.id];
+                const isInlineOpen =
+                  suspendShopId === shop.id ||
+                  reactivateShopId === shop.id ||
+                  forceCloseShopId === shop.id;
+
+                return (
+                  <div
+                    key={shop.id}
+                    className="bg-surface border border-border rounded-2xl p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              shop.status === 'approved'
+                                ? 'bg-primary/15 text-primary'
+                                : shop.status === 'pending'
+                                ? 'bg-secondary/15 text-secondary'
+                                : shop.status === 'closed'
+                                ? 'bg-surface-muted text-ink-muted border border-border'
+                                : 'bg-accent/15 text-accent'
+                            }`}
+                          >
+                            {shop.status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-surface-muted border border-border text-[10px] font-mono text-ink-muted">
+                            {shop.is_seed ? 'SEED' : 'REAL'}
+                          </span>
+                          {shop.status === 'approved' && (!shop.is_open || shop.holiday_mode) && (
+                            <span className="px-2 py-0.5 rounded bg-secondary/15 text-secondary text-[10px] font-bold">
+                              {shop.holiday_mode ? 'Mode Libur' : 'Tutup Sementara'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <h3 className="text-sm font-bold text-ink">{shop.name}</h3>
+                          <span className="text-[11px] font-mono text-ink-muted">/{shop.slug}</span>
+                        </div>
+                        <p className="text-xs text-ink-muted">
+                          {shop.city}, {shop.province} • Komisi: {shop.commission_rate}%
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/admin/shops/${shop.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-surface-muted border border-border hover:border-primary text-xs font-bold text-ink"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-primary" />
+                          <span>Detail Toko</span>
+                        </Link>
+                        {shop.status === 'approved' && !isInlineOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setSuspendShopId(shop.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-accent/40 text-accent text-xs font-bold hover:bg-accent/10 cursor-pointer"
+                          >
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>Tangguhkan</span>
+                          </button>
+                        )}
+                        {shop.status === 'suspended' && !isInlineOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setReactivateShopId(shop.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-primary/40 text-primary text-xs font-bold hover:bg-primary/10 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Aktifkan</span>
+                          </button>
+                        )}
+                        {(shop.status === 'approved' || shop.status === 'suspended') && !isInlineOpen && (
+                          <button
+                            type="button"
+                            onClick={() => setForceCloseShopId(shop.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-accent/10 border border-accent/30 text-accent text-xs font-bold hover:bg-accent/20 cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Tutup Paksa</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* KPI strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-2 border-t border-border/70 text-xs">
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">Produk (Aktif)</span>
+                        <span className="font-bold text-ink">
+                          {kpi?.productsCount ?? 0} ({kpi?.activeProductsCount ?? 0})
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">Pesanan</span>
+                        <span className="font-bold text-ink">{kpi?.ordersCount ?? 0}</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">GMV</span>
+                        <span className="font-bold text-primary font-mono">{formatIDR(kpi?.gmv ?? 0)}</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">Rating</span>
+                        <span className="font-bold text-ink inline-flex items-center gap-1">
+                          <Star className="w-3 h-3 text-secondary fill-secondary" />
+                          {kpi?.avgRating !== null && kpi?.avgRating !== undefined
+                            ? `${kpi.avgRating} (${kpi.reviewsCount})`
+                            : '-'}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">Komisi</span>
+                        <span className="font-bold text-ink">{shop.commission_rate}%</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-surface-muted/70">
+                        <span className="text-[10px] text-ink-muted block">Aktivitas Terakhir</span>
+                        <span className="font-mono text-[11px] text-ink">
+                          {kpi?.lastActivityAt
+                            ? new Date(kpi.lastActivityAt).toLocaleDateString('id-ID')
+                            : '-'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {suspendShopId === shop.id && (
+                      <form onSubmit={handleSuspendShopSubmit} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
+                        <input
+                          type="text"
+                          required
+                          minLength={5}
+                          placeholder="Alasan penangguhan wajib diisi..."
+                          value={suspendReason}
+                          onChange={(e) => setSuspendReason(e.target.value)}
+                          className="flex-1 h-9 px-3 rounded-lg border border-border bg-bg text-xs text-ink"
+                        />
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={!!pendingActionId} className="px-3 h-9 rounded-lg bg-accent text-white text-xs font-bold cursor-pointer">
+                            Konfirmasi Tangguhkan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSuspendShopId(null);
+                              setSuspendReason('');
+                            }}
+                            className="px-3 h-9 rounded-lg border border-border text-xs text-ink-muted cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {reactivateShopId === shop.id && (
+                      <form onSubmit={(e) => handleReactivateShopSubmit(e, shop)} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
+                        <input
+                          type="text"
+                          required
+                          minLength={5}
+                          placeholder="Alasan aktivasi kembali wajib diisi..."
+                          value={reactivateReason}
+                          onChange={(e) => setReactivateReason(e.target.value)}
+                          className="flex-1 h-9 px-3 rounded-lg border border-border bg-bg text-xs text-ink"
+                        />
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={!!pendingActionId} className="px-3 h-9 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">
+                            Konfirmasi Aktifkan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReactivateShopId(null);
+                              setReactivateReason('');
+                            }}
+                            className="px-3 h-9 rounded-lg border border-border text-xs text-ink-muted cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {forceCloseShopId === shop.id && (
+                      <form onSubmit={handleForceCloseShopSubmit} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
+                        <input
+                          type="text"
+                          required
+                          minLength={5}
+                          placeholder="Alasan Tutup Paksa wajib diisi..."
+                          value={forceCloseReason}
+                          onChange={(e) => setForceCloseReason(e.target.value)}
+                          className="flex-1 h-9 px-3 rounded-lg border border-border bg-bg text-xs text-ink"
+                        />
+                        <div className="flex gap-2">
+                          <button type="submit" disabled={!!pendingActionId} className="px-3 h-9 rounded-lg bg-accent text-white text-xs font-bold cursor-pointer">
+                            Konfirmasi Tutup Paksa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForceCloseShopId(null);
+                              setForceCloseReason('');
+                            }}
+                            className="px-3 h-9 rounded-lg border border-border text-xs text-ink-muted cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1220,6 +1700,16 @@ export default function AdminDashboardClient({
             ))}
           </div>
         </div>
+      )}
+      {docPreview && (
+        <ShopDocumentViewerModal
+          document={docPreview.document}
+          signedUrl={docPreview.signedUrl}
+          isPdf={docPreview.isPdf}
+          fileName={docPreview.fileName}
+          onClose={() => setDocPreview(null)}
+          onStatusUpdated={handleDocStatusUpdated}
+        />
       )}
     </div>
   );

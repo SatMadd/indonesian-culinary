@@ -44,6 +44,7 @@ export interface CheckoutShopGroup {
     status: string;
     is_open: boolean;
     holiday_mode: boolean;
+    isOwnShop?: boolean;
   };
   originCity: string;
   originProvince: string;
@@ -163,6 +164,7 @@ export default function CheckoutClient({
       g.shop.status !== 'approved' ||
       !g.shop.is_open ||
       g.shop.holiday_mode ||
+      g.shop.isOwnShop ||
       g.items.some((i) => i.stock < i.quantity || i.status !== 'active') ||
       shippingBreakdown[g.shop.id]?.allowed === false,
   );
@@ -206,7 +208,7 @@ export default function CheckoutClient({
       return;
     }
     if (hasBlockedItem) {
-      setErrorMsg('Terdapat item stok habis, toko tutup, atau kurir tidak tersedia.');
+      setErrorMsg('Terdapat item stok habis, toko tutup/libur, produk toko sendiri, atau kurir tidak tersedia.');
       return;
     }
 
@@ -416,6 +418,22 @@ export default function CheckoutClient({
                     Berat: {(group.totalWeightGram / 1000).toFixed(2)} kg
                   </span>
                 </div>
+
+                {(group.shop.isOwnShop ||
+                  group.shop.status !== 'approved' ||
+                  !group.shop.is_open ||
+                  group.shop.holiday_mode) && (
+                  <div className="p-3 rounded-xl bg-accent/10 border border-accent/25 text-accent text-xs font-semibold flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                    <span>
+                      {group.shop.isOwnShop
+                        ? 'Anda tidak dapat membeli produk dari toko Anda sendiri.'
+                        : group.shop.holiday_mode
+                        ? 'Toko sedang dalam mode libur dan tidak menerima pesanan.'
+                        : 'Toko sedang tutup atau tidak aktif.'}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-2">
                   {group.items.map((item) => (

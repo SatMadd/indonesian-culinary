@@ -2,9 +2,10 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireApprovedShop, requireShopAccess } from '@/lib/auth/guards';
 import { writeAuditLog } from '@/lib/audit';
 import { slugify } from '@/lib/format';
+import { createAdminClient } from '@/utils/supabase/admin';
 import {
   COURIER_OPTIONS,
   INDONESIAN_PROVINCES,
@@ -57,6 +58,31 @@ export async function saveProductAction(rawInput: z.infer<typeof ProductInputSch
 
     if (!recipe || recipe.status !== 'approved') {
       return { error: 'Resep dasar harus berstatus approved.' };
+    }
+
+    // Block activation until both payout and shipping settings exist
+    if (input.status === 'active') {
+      const prereqErr = await getActivationPrerequisiteError(supabase, shop.id);
+      if (prereqErr) {
+        return { error: prereqErr };
+      }
+    }
+
+    // Enforce unique (shop_id, recipe_id, serving_size)
+    let dupQuery = supabase
+      .from('products')
+      .select('id')
+      .eq('shop_id', shop.id)
+      .eq('recipe_id', input.recipe_id)
+      .eq('serving_size', input.serving_size);
+    if (input.id) {
+      dupQuery = dupQuery.neq('id', input.id);
+    }
+    const { data: dupProduct } = await dupQuery.maybeSingle();
+    if (dupProduct) {
+      return {
+        error: `Toko Anda sudah memiliki produk untuk resep ini dengan ukuran porsi ${input.serving_size}.`,
+      };
     }
 
     let productId = input.id;
@@ -172,6 +198,13 @@ export async function toggleProductStatusAction(productId: string, nextStatus: '
       .maybeSingle();
 
     if (!existing) return { error: 'Produk tidak ditemukan.' };
+
+    if (statusVal === 'active') {
+      const prereqErr = await getActivationPrerequisiteError(supabase, shop.id);
+      if (prereqErr) {
+        return { error: prereqErr };
+      }
+    }
 
     const { error } = await supabase
       .from('products')
@@ -357,5 +390,144 @@ export async function updateShopShippingSettingsAction(
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan pengiriman.' };
+  }
+}
+
+async function getActivationPrerequisiteError(
+  supabase: Awaited<ReturnType<typeof requireApprovedShop>>['supabase'],
+  shopId: string,
+): Promise<string | null> {
+  const [{ data: pay }, { data: ship }] = await Promise.all([
+    supabase
+      .from('shop_payment_settings')
+      .select('payout_bank_name, payout_account_number, payout_account_holder')
+      .eq('shop_id', shopId)
+      .maybeSingle(),
+    supabase
+      .from('shipping_settings')
+      .select('enabled_couriers')
+      .eq('shop_id', shopId)
+      .maybeSingle(),
+  ]);
+
+  const missing: string[] = [];
+  if (!pay?.payout_bank_name?.trim() || !pay?.payout_account_number?.trim()) {
+    missing.push('rekening bank pencairan (Pembayaran)');
+  }
+  if (!Array.isArray(ship?.enabled_couriers) || ship.enabled_couriers.length === 0) {
+    missing.push('minimal 1 kurir pengiriman aktif (Pengiriman)');
+  }
+
+  if (missing.length > 0) {
+    return `Tidak dapat mengaktifkan produk sebelum Anda melengkapi ${missing.join(' dan ')}. Simpan sebagai "Nonaktif" atau "Draft" terlebih dahulu.`;
+  }
+  return null;
+}
+
+const CloseShopSchema = z.object({
+  confirmName: z.string().trim().min(1, 'Ketik nama toko untuk konfirmasi'),
+  reason: z.string().trim().min(5, 'Alasan penutupan minimal 5 karakter').max(500),
+});
+
+export async function closeOwnShopAction(rawInput: z.infer<typeof CloseShopSchema>) {
+  try {
+    const { supabase, user, shop } = await requireShopAccess();
+    const parsed = CloseShopSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { error: parsed.error.issues[0]?.message || 'Input penutupan toko tidak valid.' };
+    }
+
+    if (parsed.data.confirmName !== shop.name.trim()) {
+      return { error: `Nama konfirmasi tidak cocok. Ketik "${shop.name}" persis.` };
+    }
+
+    const { error } = await supabase.rpc('transition_shop_status', {
+      p_shop_id: shop.id,
+      p_next_status: 'closed',
+      p_reason: parsed.data.reason,
+      p_actor_id: user.id,
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    revalidatePath('/shop/dashboard');
+    revalidatePath('/shop/status');
+    revalidatePath('/shops');
+    revalidatePath(`/shops/${shop.slug}`);
+    revalidatePath('/admin');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menutup toko.' };
+  }
+}
+
+function extractBucketObjectPath(urlOrPath: string | null | undefined, bucket: string): string | null {
+  if (!urlOrPath) return null;
+  if (!urlOrPath.startsWith('http://') && !urlOrPath.startsWith('https://')) {
+    return urlOrPath;
+  }
+  const marker = `/object/public/${bucket}/`;
+  const idx = urlOrPath.indexOf(marker);
+  if (idx >= 0) {
+    return decodeURIComponent(urlOrPath.slice(idx + marker.length).split('?')[0]);
+  }
+  return null;
+}
+
+export async function deleteShopPermanentlyAction(confirmName: string) {
+  try {
+    const { supabase, user, shop } = await requireShopAccess();
+    const trimmed = z.string().trim().min(1, 'Ketik nama toko untuk konfirmasi').parse(confirmName);
+
+    if (trimmed !== shop.name.trim()) {
+      return { error: `Nama konfirmasi tidak cocok. Ketik "${shop.name}" persis.` };
+    }
+
+    const { data, error } = await supabase.rpc('delete_shop_permanently', {
+      p_shop_id: shop.id,
+      p_confirm_name: trimmed,
+      p_actor_id: user.id,
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    const payload = (data as {
+      document_paths?: string[];
+      asset_urls?: string[];
+      logo_url?: string | null;
+      banner_url?: string | null;
+    } | null) ?? {};
+
+    // Clean up storage objects using admin client when available, falling back to owner client
+    const storageClient = createAdminClient() ?? supabase;
+    const docPaths = (payload.document_paths || []).filter(Boolean);
+    if (docPaths.length > 0) {
+      await storageClient.storage.from('shop-documents').remove(docPaths);
+    }
+    const shopAssets = [payload.logo_url, payload.banner_url]
+      .map((u) => extractBucketObjectPath(u, 'shop-assets'))
+      .filter((p): p is string => Boolean(p));
+    if (shopAssets.length > 0) {
+      await storageClient.storage.from('shop-assets').remove(shopAssets);
+    }
+    const productImgPaths = (payload.asset_urls || [])
+      .map((u) => extractBucketObjectPath(u, 'product-images'))
+      .filter((p): p is string => Boolean(p));
+    if (productImgPaths.length > 0) {
+      await storageClient.storage.from('product-images').remove(productImgPaths);
+    }
+
+    revalidatePath('/shop/dashboard');
+    revalidatePath('/shop/status');
+    revalidatePath('/shop/register');
+    revalidatePath('/shops');
+    revalidatePath('/admin');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menghapus toko permanen.' };
   }
 }

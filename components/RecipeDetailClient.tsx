@@ -32,6 +32,7 @@ interface RecipeDetailClientProps {
   sellerProducts?: Product[];
   recipeRating?: { avg_rating: number; review_count: number } | null;
   shopRatings?: Record<string, { avg_rating: number; review_count: number }>;
+  canSellRecipe?: boolean;
 }
 
 export default function RecipeDetailClient({
@@ -41,6 +42,7 @@ export default function RecipeDetailClient({
   sellerProducts = [],
   recipeRating = null,
   shopRatings = {},
+  canSellRecipe = false,
 }: RecipeDetailClientProps) {
   const router = useRouter();
   const [isFavorited, setIsFavorited] = useState(false);
@@ -360,6 +362,22 @@ export default function RecipeDetailClient({
               </div>
             </div>
           </div>
+
+          {/* Shop Owner Quick Sell Action */}
+          {canSellRecipe && recipe.id && (
+            <div className="bg-primary/5 border border-primary/25 p-4 rounded-xl flex items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-ink block">Anda Pemilik Toko Mitra</span>
+                <span className="text-[11px] text-ink-muted">Jual meal-kit untuk resep ini di toko Anda.</span>
+              </div>
+              <Link
+                href={`/shop/dashboard/products?recipeId=${recipe.id}`}
+                className="px-3.5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 flex-shrink-0"
+              >
+                Jual Resep Ini
+              </Link>
+            </div>
+          )}
 
           {/* Meal-Kit Sellers Section (populated in Phase 2+) */}
           {sellerProducts.length > 0 && (

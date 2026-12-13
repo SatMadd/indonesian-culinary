@@ -14,12 +14,15 @@ import {
   ShieldCheck,
   BarChart3,
   PlusCircle,
+  AlertTriangle,
 } from 'lucide-react';
+import { getShopNavState, type MinimalShopNavInfo } from '@/lib/auth/shop-nav';
 import type { Recipe, UserRole } from '@/types';
 
 export default function Sidebar() {
   const [user, setUser] = useState<{ id: string } | null>(null);
   const [role, setRole] = useState<UserRole>('customer');
+  const [ownShop, setOwnShop] = useState<MinimalShopNavInfo | null>(null);
   const [favorites, setFavorites] = useState<Recipe[]>([]);
   const [hasError, setHasError] = useState(false);
   const supabase = useMemo(() => createClient(), []);
@@ -36,12 +39,14 @@ export default function Sidebar() {
 
       setHasError(false);
       try {
-        const [{ data: profile }, { data: userFavs, error: favsError }] = await Promise.all([
+        const [{ data: profile }, { data: shopData }, { data: userFavs, error: favsError }] = await Promise.all([
           supabase.from('profiles').select('role').eq('id', currentUser.id).maybeSingle(),
+          supabase.from('shops').select('id, slug, status, name').eq('owner_id', currentUser.id).maybeSingle(),
           supabase.from('favorites').select('recipe_id').eq('user_id', currentUser.id),
         ]);
 
         setRole((profile?.role as UserRole) || 'customer');
+        setOwnShop((shopData as MinimalShopNavInfo | null) ?? null);
 
         if (favsError) {
           console.error('Failed to load DB favorites:', favsError);
@@ -94,7 +99,10 @@ export default function Sidebar() {
       const mapped = session?.user ? { id: session.user.id } : null;
       userRef.current = mapped;
       setUser(mapped);
-      if (!mapped) setRole('customer');
+      if (!mapped) {
+        setRole('customer');
+        setOwnShop(null);
+      }
       loadFavorites(mapped);
     });
 
@@ -174,41 +182,76 @@ export default function Sidebar() {
             </div>
             <ChevronRight className="w-3.5 h-3.5 text-border group-hover:text-primary" />
           </Link>
+        </>
+      )}
 
-          {role === 'customer' && (
+      {/* Shop Navigation derived from role & real shop status */}
+      {user && (() => {
+        const shopNav = getShopNavState(role, ownShop);
+        if (!shopNav.primaryLabel || !shopNav.primaryHref) return null;
+        return (
+          <>
+            <div className="h-[1px] bg-border my-0.5" />
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                Toko Saya
+              </span>
+              {shopNav.badge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                    shopNav.tone === 'danger'
+                      ? 'bg-accent/15 text-accent'
+                      : shopNav.tone === 'warning'
+                      ? 'bg-secondary/15 text-secondary'
+                      : 'bg-surface-muted text-ink-muted'
+                  }`}
+                >
+                  {shopNav.badge}
+                </span>
+              )}
+            </div>
+
+            {shopNav.suspendedNotice && (
+              <div className="p-2 rounded-lg bg-accent/10 border border-accent/25 text-[10px] text-accent font-semibold flex items-start gap-1.5 leading-snug">
+                <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                <span>{shopNav.suspendedNotice}</span>
+              </div>
+            )}
+
             <Link
-              href="/shop/register"
-              className="flex items-center justify-between text-primary hover:text-primary/80 transition-colors group"
+              href={shopNav.primaryHref}
+              className={`flex items-center justify-between transition-colors group ${
+                shopNav.tone === 'danger'
+                  ? 'text-accent hover:text-accent/80'
+                  : 'text-ink hover:text-primary'
+              }`}
             >
               <div className="flex items-center gap-2">
-                <PlusCircle className="w-4 h-4" />
-                <span className="text-xs font-bold">Buka Toko</span>
+                {ownShop ? (
+                  <Store className="w-4 h-4 text-primary" />
+                ) : (
+                  <PlusCircle className="w-4 h-4 text-primary" />
+                )}
+                <span className="text-xs font-bold">{shopNav.primaryLabel}</span>
               </div>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="w-3.5 h-3.5 text-border group-hover:text-primary" />
             </Link>
-          )}
-        </>
-      )}
 
-      {/* Shop Owner Links */}
-      {user && role === 'shop_owner' && (
-        <>
-          <div className="h-[1px] bg-border my-0.5" />
-          <span className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-            Toko Saya
-          </span>
-          <Link
-            href="/shop/dashboard"
-            className="flex items-center justify-between text-ink hover:text-primary transition-colors group"
-          >
-            <div className="flex items-center gap-2">
-              <Store className="w-4 h-4 text-primary" />
-              <span className="text-xs font-bold">Dashboard Toko</span>
-            </div>
-            <ChevronRight className="w-3.5 h-3.5 text-border group-hover:text-primary" />
-          </Link>
-        </>
-      )}
+            {shopNav.secondaryLabel && shopNav.secondaryHref && (
+              <Link
+                href={shopNav.secondaryHref}
+                className="flex items-center justify-between text-ink-muted hover:text-primary transition-colors group"
+              >
+                <div className="flex items-center gap-2">
+                  <Store className="w-3.5 h-3.5" />
+                  <span className="text-xs font-semibold">{shopNav.secondaryLabel}</span>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5 text-border group-hover:text-primary" />
+              </Link>
+            )}
+          </>
+        );
+      })()}
 
       {/* Admin Links */}
       {user && role === 'admin' && (

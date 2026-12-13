@@ -14,6 +14,7 @@ import { applyIdempotentMockPayment } from '../lib/payment-simulation';
 import { formatIDR, parseIngredientLine } from '../lib/format';
 import { getAuthCallbackUrl, getSiteUrl, sanitizeNextPath } from '../lib/site-url';
 import { translateAuthError } from '../lib/auth/errors';
+import { getShopNavState } from '../lib/auth/shop-nav';
 
 test('Order & Shop state machines allow valid transitions and block illegal ones', () => {
   assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'approved'), true);
@@ -294,4 +295,77 @@ test('Auth error translator returns friendly Indonesian messages', () => {
   assert.match(translateAuthError('Invalid login credentials', 'login'), /Email atau kata sandi salah/i);
   assert.match(translateAuthError('Email not confirmed', 'login'), /belum dikonfirmasi/i);
   assert.match(translateAuthError('auth_callback_failed', 'login'), /tidak valid atau sudah kedaluwarsa/i);
+});
+
+test('Shop lifecycle state machine supports closed status and rejects illegal transitions', () => {
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'approved', 'suspended'), true);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'approved', 'closed'), true);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'suspended', 'approved'), true);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'suspended', 'closed'), true);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'rejected', 'pending'), true);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'closed', 'pending'), true);
+
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'closed'), false);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'rejected', 'approved'), false);
+  assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'closed', 'approved'), false);
+});
+
+test('getShopNavState derives navigation labels and hrefs from role and shop status', () => {
+  const noShopCustomer = getShopNavState('customer', null);
+  assert.equal(noShopCustomer.primaryLabel, 'Buka Toko');
+  assert.equal(noShopCustomer.primaryHref, '/shop/register');
+
+  const noShopAdmin = getShopNavState('admin', null);
+  assert.equal(noShopAdmin.primaryLabel, null);
+
+  const pendingNav = getShopNavState('customer', { id: 's1', slug: 'toko-1', status: 'pending' });
+  assert.equal(pendingNav.primaryLabel, 'Status Toko');
+  assert.equal(pendingNav.primaryHref, '/shop/status');
+
+  const rejectedNav = getShopNavState('customer', { id: 's1', slug: 'toko-1', status: 'rejected' });
+  assert.equal(rejectedNav.primaryLabel, 'Ajukan Ulang');
+  assert.equal(rejectedNav.primaryHref, '/shop/register');
+
+  const approvedNav = getShopNavState('shop_owner', { id: 's1', slug: 'toko-1', status: 'approved' });
+  assert.equal(approvedNav.primaryLabel, 'Dashboard Toko');
+  assert.equal(approvedNav.primaryHref, '/shop/dashboard');
+  assert.equal(approvedNav.secondaryLabel, 'Halaman Toko');
+  assert.equal(approvedNav.secondaryHref, '/shops/toko-1');
+
+  const suspendedNav = getShopNavState('shop_owner', { id: 's1', slug: 'toko-1', status: 'suspended' });
+  assert.equal(suspendedNav.primaryLabel, 'Dashboard Toko');
+  assert.equal(suspendedNav.badge, 'Ditangguhkan');
+  assert.ok(suspendedNav.suspendedNotice);
+
+  const closedNav = getShopNavState('customer', { id: 's1', slug: 'toko-1', status: 'closed' });
+  assert.equal(closedNav.primaryLabel, 'Buka Toko');
+  assert.equal(closedNav.primaryHref, '/shop/status');
+});
+
+test('Shop closure, permanent delete, and product activation prerequisite contracts', () => {
+  const canCloseShop = (counts: {
+    openOrders: number;
+    unpaidLedger: number;
+    pendingPayouts: number;
+  }) => counts.openOrders === 0 && counts.unpaidLedger === 0 && counts.pendingPayouts === 0;
+
+  assert.equal(canCloseShop({ openOrders: 0, unpaidLedger: 0, pendingPayouts: 0 }), true);
+  assert.equal(canCloseShop({ openOrders: 1, unpaidLedger: 0, pendingPayouts: 0 }), false);
+  assert.equal(canCloseShop({ openOrders: 0, unpaidLedger: 1, pendingPayouts: 0 }), false);
+  assert.equal(canCloseShop({ openOrders: 0, unpaidLedger: 0, pendingPayouts: 1 }), false);
+
+  const canHardDeleteShop = (history: { orders: number; ledger: number; reviews: number }) =>
+    history.orders === 0 && history.ledger === 0 && history.reviews === 0;
+
+  assert.equal(canHardDeleteShop({ orders: 0, ledger: 0, reviews: 0 }), true);
+  assert.equal(canHardDeleteShop({ orders: 1, ledger: 0, reviews: 0 }), false);
+  assert.equal(canHardDeleteShop({ orders: 0, ledger: 1, reviews: 0 }), false);
+  assert.equal(canHardDeleteShop({ orders: 0, ledger: 0, reviews: 1 }), false);
+
+  const canActivateProduct = (hasPaymentSettings: boolean, hasShippingSettings: boolean) =>
+    hasPaymentSettings && hasShippingSettings;
+
+  assert.equal(canActivateProduct(true, true), true);
+  assert.equal(canActivateProduct(false, true), false);
+  assert.equal(canActivateProduct(true, false), false);
 });

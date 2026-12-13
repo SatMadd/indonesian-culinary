@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
+import { getShopNavState, type MinimalShopNavInfo } from '@/lib/auth/shop-nav';
 import type { Notification, UserRole } from '@/types';
 
 function SearchFormInner({
@@ -77,24 +78,28 @@ export default function Navbar() {
 
   const [user, setUser] = useState<{ id: string; email?: string | null } | null>(null);
   const [role, setRole] = useState<UserRole>('customer');
+  const [ownShop, setOwnShop] = useState<MinimalShopNavInfo | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const shopNav = getShopNavState(role, ownShop);
 
   useEffect(() => {
     const loadUserContext = async (currentUser: { id: string; email?: string | null } | null) => {
       if (!currentUser) {
         setRole('customer');
+        setOwnShop(null);
         setNotifications([]);
         setCartCount(0);
         return;
       }
 
-      const [{ data: profile }, { data: notifs }, { data: cart }] = await Promise.all([
+      const [{ data: profile }, { data: shopData }, { data: notifs }, { data: cart }] = await Promise.all([
         supabase.from('profiles').select('role').eq('id', currentUser.id).maybeSingle(),
+        supabase.from('shops').select('id, slug, status, name').eq('owner_id', currentUser.id).maybeSingle(),
         supabase
           .from('notifications')
           .select('*')
@@ -105,6 +110,7 @@ export default function Navbar() {
       ]);
 
       setRole((profile?.role as UserRole) || 'customer');
+      setOwnShop((shopData as MinimalShopNavInfo | null) ?? null);
       setNotifications((notifs as Notification[]) || []);
 
       if (cart?.id) {
@@ -255,13 +261,34 @@ export default function Navbar() {
         </div>
 
         <div className="flex items-center gap-2 md:gap-3">
-          {user && role === 'shop_owner' && (
+          {user && shopNav.primaryLabel && shopNav.primaryHref && (
             <Link
-              href="/shop/dashboard"
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-bold text-ink transition-colors"
+              href={shopNav.primaryHref}
+              title={shopNav.suspendedNotice || shopNav.primaryLabel}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border text-xs font-bold transition-colors ${
+                shopNav.tone === 'danger'
+                  ? 'border-accent/40 bg-accent/10 text-accent hover:border-accent'
+                  : shopNav.tone === 'warning'
+                  ? 'border-secondary/40 bg-secondary/10 text-secondary hover:border-secondary'
+                  : 'border-border bg-surface-muted hover:border-primary text-ink'
+              }`}
             >
               <Store className="w-3.5 h-3.5 text-primary" />
-              <span>Dashboard Toko</span>
+              <span>{shopNav.primaryLabel}</span>
+              {shopNav.badge && (
+                <span className="px-1.5 py-0.5 rounded text-[9px] uppercase bg-background/80">
+                  {shopNav.badge}
+                </span>
+              )}
+            </Link>
+          )}
+
+          {user && shopNav.secondaryLabel && shopNav.secondaryHref && (
+            <Link
+              href={shopNav.secondaryHref}
+              className="hidden xl:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-semibold text-ink-muted hover:text-ink transition-colors"
+            >
+              <span>{shopNav.secondaryLabel}</span>
             </Link>
           )}
 
@@ -448,22 +475,27 @@ export default function Navbar() {
                 >
                   Resep Saya
                 </Link>
-                {role === 'customer' && (
+                {shopNav.primaryLabel && shopNav.primaryHref && (
                   <Link
-                    href="/shop/register"
+                    href={shopNav.primaryHref}
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary"
+                    className={`p-2.5 rounded-xl border ${
+                      shopNav.tone === 'danger'
+                        ? 'bg-accent/10 border-accent/30 text-accent'
+                        : 'bg-primary/10 border-primary/30 text-primary'
+                    }`}
                   >
-                    Buka Toko
+                    {shopNav.primaryLabel}
+                    {shopNav.badge ? ` (${shopNav.badge})` : ''}
                   </Link>
                 )}
-                {role === 'shop_owner' && (
+                {shopNav.secondaryLabel && shopNav.secondaryHref && (
                   <Link
-                    href="/shop/dashboard"
+                    href={shopNav.secondaryHref}
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary"
+                    className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
                   >
-                    Dashboard Toko
+                    {shopNav.secondaryLabel}
                   </Link>
                 )}
                 {role === 'admin' && (

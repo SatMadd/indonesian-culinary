@@ -1,10 +1,10 @@
 import Link from 'next/link';
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import type { Recipe } from '@/types';
 import { ChefHat, Plus } from 'lucide-react';
 
 export default async function ShopRecipesPage() {
-  const { supabase, user } = await requireApprovedShop();
+  const { supabase, user } = await requireShopAccess();
 
   const { data: recipes } = await supabase
     .from('recipes_db')

@@ -98,6 +98,7 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
       productStatus: string;
       shop: {
         id: string;
+        owner_id: string;
         name: string;
         city: string;
         province: string;
@@ -114,7 +115,7 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
       const { data: prod } = await supabase
         .from('products')
         .select(
-          'id, recipe_id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, name, city, province, status, is_open, holiday_mode, commission_rate)',
+          'id, recipe_id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, owner_id, name, city, province, status, is_open, holiday_mode, commission_rate)',
         )
         .eq('id', buyNow.productId)
         .maybeSingle();
@@ -149,7 +150,7 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
       const { data: cartItems } = await supabase
         .from('cart_items')
         .select(
-          'serving_size, quantity, products!inner(id, recipe_id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, name, city, province, status, is_open, holiday_mode, commission_rate))',
+          'serving_size, quantity, products!inner(id, recipe_id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, owner_id, name, city, province, status, is_open, holiday_mode, commission_rate))',
         )
         .eq('cart_id', cart.id);
 
@@ -196,6 +197,9 @@ export async function createOrderAction(rawInput: z.infer<typeof CheckoutSubmitS
     >();
 
     for (const line of lines) {
+      if (line.shop.owner_id === user.id) {
+        return { error: `Pemilik toko tidak dapat membeli produk dari toko sendiri (${line.shop.name}).` };
+      }
       if (line.productStatus !== 'active' || line.stock < line.quantity) {
         return { error: `Stok produk "${line.title}" tidak mencukupi (tersisa ${line.stock}).` };
       }

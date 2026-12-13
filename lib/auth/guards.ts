@@ -58,13 +58,14 @@ export async function requireRole(allowedRoles: UserRole[]) {
   return { ...ctx, role };
 }
 
-export async function requireApprovedShop(): Promise<{
+export async function requireShopAccess(): Promise<{
   supabase: ReturnType<typeof createClient>;
   user: { id: string; email?: string | null };
   profile: Profile | null;
   shop: Shop;
+  isSuspended: boolean;
 }> {
-  const ctx = await requireRole(['shop_owner', 'admin']);
+  const ctx = await requireUser();
   const { data: shop, error } = await ctx.supabase
     .from('shops')
     .select('*')
@@ -75,8 +76,8 @@ export async function requireApprovedShop(): Promise<{
     throw new Error('Toko Anda belum terdaftar.');
   }
 
-  if (shop.status !== 'approved') {
-    throw new Error(`Toko Anda berstatus "${shop.status}" dan belum dapat beroperasi.`);
+  if (shop.status !== 'approved' && shop.status !== 'suspended') {
+    throw new Error(`Toko Anda berstatus "${shop.status}" dan belum dapat mengakses dashboard.`);
   }
 
   return {
@@ -84,5 +85,31 @@ export async function requireApprovedShop(): Promise<{
     user: ctx.user,
     profile: ctx.profile,
     shop: shop as Shop,
+    isSuspended: shop.status === 'suspended',
+  };
+}
+
+export async function requireApprovedShop(): Promise<{
+  supabase: ReturnType<typeof createClient>;
+  user: { id: string; email?: string | null };
+  profile: Profile | null;
+  shop: Shop;
+}> {
+  const access = await requireShopAccess();
+
+  if (access.shop.status !== 'approved') {
+    if (access.shop.status === 'suspended') {
+      throw new Error(
+        `Toko Anda sedang ditangguhkan (mode baca saja)${access.shop.suspension_reason ? `: ${access.shop.suspension_reason}` : '.'}`,
+      );
+    }
+    throw new Error(`Toko Anda berstatus "${access.shop.status}" dan belum dapat beroperasi.`);
+  }
+
+  return {
+    supabase: access.supabase,
+    user: access.user,
+    profile: access.profile,
+    shop: access.shop,
   };
 }

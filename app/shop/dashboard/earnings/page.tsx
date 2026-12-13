@@ -1,9 +1,9 @@
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import type { PayoutLedgerEntry, PayoutRequest } from '@/types';
 import ShopEarningsClient from './ShopEarningsClient';
 
 export default async function ShopEarningsPage() {
-  const { supabase, shop } = await requireApprovedShop();
+  const { supabase, shop } = await requireShopAccess();
 
   const [{ data: ledger }, { data: payouts }, { data: paySettings }] = await Promise.all([
     supabase

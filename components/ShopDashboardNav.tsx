@@ -19,11 +19,11 @@ const NAV_ITEMS = [
   { href: '/shop/dashboard/products', label: 'Produk', icon: Package },
   { href: '/shop/dashboard/orders', label: 'Pesanan', icon: ClipboardList },
   { href: '/shop/dashboard/earnings', label: 'Pendapatan', icon: Wallet },
-  { href: '/shop/dashboard/recipes', label: 'Resep Saya', icon: ChefHat },
-  { href: '/shop/dashboard/settings', label: 'Pengaturan Toko', icon: Settings },
+  { href: '/shop/dashboard/analytics', label: 'Analitik', icon: BarChart3 },
   { href: '/shop/dashboard/payment', label: 'Pembayaran', icon: CreditCard },
   { href: '/shop/dashboard/shipping', label: 'Pengiriman', icon: Truck },
-  { href: '/shop/dashboard/analytics', label: 'Analitik', icon: BarChart3 },
+  { href: '/shop/dashboard/settings', label: 'Pengaturan Toko', icon: Settings },
+  { href: '/shop/dashboard/recipes', label: 'Resep Saya', icon: ChefHat },
 ];
 
 export default function ShopDashboardNav({ shopName }: { shopName: string }) {

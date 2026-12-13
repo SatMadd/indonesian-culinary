@@ -39,6 +39,7 @@ export default async function CheckoutPage({
     status: string;
     shop: {
       id: string;
+      owner_id?: string;
       name: string;
       slug: string;
       city: string;
@@ -55,7 +56,7 @@ export default async function CheckoutPage({
     const { data: prod } = await supabase
       .from('products')
       .select(
-        'id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, name, slug, city, province, status, is_open, holiday_mode)',
+        'id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, owner_id, name, slug, city, province, status, is_open, holiday_mode)',
       )
       .eq('id', buyNowProductId)
       .maybeSingle();
@@ -87,7 +88,7 @@ export default async function CheckoutPage({
       const { data: cartItems } = await supabase
         .from('cart_items')
         .select(
-          'serving_size, quantity, products!inner(id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, name, slug, city, province, status, is_open, holiday_mode))',
+          'serving_size, quantity, products!inner(id, title, price, stock, kit_type, serving_size, serving_options, weight_gram, status, shops!inner(id, owner_id, name, slug, city, province, status, is_open, holiday_mode))',
         )
         .eq('cart_id', cart.id);
 
@@ -131,7 +132,10 @@ export default async function CheckoutPage({
       ]);
 
       groupMap.set(line.shop.id, {
-        shop: line.shop,
+        shop: {
+          ...line.shop,
+          isOwnShop: line.shop.owner_id === user.id,
+        },
         originCity: shipSettings?.origin_city || line.shop.city,
         originProvince: shipSettings?.origin_province || line.shop.province,
         enabledCouriers: shipSettings?.enabled_couriers || ['jne', 'jnt', 'sicepat'],

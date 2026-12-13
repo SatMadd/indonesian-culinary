@@ -130,11 +130,16 @@ export async function updateDefaultCommissionAction(rate: number) {
   }
 }
 
-export async function updateShopCommissionAction(shopId: string, rate: number) {
+export async function updateShopCommissionAction(
+  shopId: string,
+  rate: number,
+  reason?: string,
+) {
   try {
     const { user, supabase } = await requireRole(['admin']);
     const id = UuidSchema.parse(shopId);
     const parsedRate = z.number().min(0).max(50, 'Komisi maksimal 50%').parse(rate);
+    const trimmedReason = reason?.trim() || undefined;
 
     const { data: shop } = await supabase
       .from('shops')
@@ -157,18 +162,24 @@ export async function updateShopCommissionAction(shopId: string, rate: number) {
       entity: 'shops',
       entityId: id,
       beforeData: { commission_rate: shop.commission_rate },
-      afterData: { commission_rate: parsedRate },
+      afterData: {
+        commission_rate: parsedRate,
+        ...(trimmedReason ? { reason: trimmedReason } : {}),
+      },
     });
 
     await createNotification({
       userId: shop.owner_id,
       title: 'Pembaruan Tarif Komisi',
-      message: `Tarif komisi platform untuk ${shop.name} diperbarui menjadi ${parsedRate}%.`,
+      message: trimmedReason
+        ? `Tarif komisi platform untuk ${shop.name} diperbarui menjadi ${parsedRate}%. Alasan: ${trimmedReason}`
+        : `Tarif komisi platform untuk ${shop.name} diperbarui menjadi ${parsedRate}%.`,
       type: 'info',
-      link: '/shop/dashboard',
+      link: '/shop/dashboard/earnings',
     });
 
     revalidatePath('/admin');
+    revalidatePath(`/admin/shops/${id}`);
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : 'Gagal memperbarui komisi toko.' };

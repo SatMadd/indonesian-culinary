@@ -6,6 +6,7 @@ import { getAuthContext } from '@/lib/auth/guards';
 import { createAdminClient } from '@/utils/supabase/admin';
 import AdminDashboardClient, {
   type AdminOrderSummary,
+  type AdminShopKpi,
   type AdminUserRecord,
 } from './AdminDashboardClient';
 import type { AuditLog, PayoutRequest, Recipe, Shop } from '@/types';
@@ -44,13 +45,15 @@ export default async function AdminPage() {
   const [
     { data: pendingRecipes },
     { data: pendingRequests },
-    { data: pendingShops },
-    { data: activeShops },
+    { data: allShopsData },
     { data: allOrders },
     { data: payouts },
     { data: defaultCommSetting },
     { data: profilesData },
     { data: auditLogs },
+    { data: productsData },
+    { data: shopOrdersData },
+    { data: shopReviewsData },
   ] = await Promise.all([
     recipeQuery,
     supabase
@@ -58,17 +61,11 @@ export default async function AdminPage() {
       .select('*, recipes_db(*)')
       .eq('status', 'pending')
       .order('created_at', { ascending: false }),
-    supabase
+    db
       .from('shops')
       .select('*, shop_documents(*)')
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('shops')
-      .select('*, shop_documents(*)')
-      .in('status', ['approved', 'suspended'])
       .order('created_at', { ascending: false })
-      .limit(100),
+      .limit(200),
     db
       .from('orders')
       .select('*, shop_orders(*, shops(name, slug), order_items(*))')
@@ -86,7 +83,92 @@ export default async function AdminPage() {
       .maybeSingle(),
     db.from('profiles').select('*').order('created_at', { ascending: false }).limit(100),
     db.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+    db.from('products').select('id, shop_id, status, updated_at, created_at'),
+    db.from('shop_orders').select('id, shop_id, subtotal, status, created_at'),
+    db.from('shop_reviews').select('shop_id, rating, shop_rating, created_at'),
   ]);
+
+  const allShops = ((allShopsData as Shop[]) ?? []);
+  const pendingShops = allShops.filter((s) => s.status === 'pending');
+  const activeShops = allShops.filter((s) => s.status === 'approved' || s.status === 'suspended');
+
+  // Compute per-shop KPIs across all statuses
+  const kpiMap: Record<string, AdminShopKpi> = {};
+  const ensureKpi = (shopId: string): AdminShopKpi => {
+    if (!kpiMap[shopId]) {
+      kpiMap[shopId] = {
+        shopId,
+        productsCount: 0,
+        activeProductsCount: 0,
+        ordersCount: 0,
+        gmv: 0,
+        avgRating: null,
+        reviewsCount: 0,
+        lastActivityAt: null,
+      };
+    }
+    return kpiMap[shopId];
+  };
+  const bumpActivity = (kpi: AdminShopKpi, ts?: string | null) => {
+    if (!ts) return;
+    if (!kpi.lastActivityAt || ts > kpi.lastActivityAt) {
+      kpi.lastActivityAt = ts;
+    }
+  };
+
+  for (const s of allShops) {
+    const kpi = ensureKpi(s.id);
+    bumpActivity(kpi, s.updated_at || s.created_at);
+  }
+  for (const p of (productsData ?? []) as Array<{
+    id: string;
+    shop_id: string;
+    status: string;
+    updated_at?: string;
+    created_at?: string;
+  }>) {
+    const kpi = ensureKpi(p.shop_id);
+    kpi.productsCount += 1;
+    if (p.status === 'active') kpi.activeProductsCount += 1;
+    bumpActivity(kpi, p.updated_at || p.created_at);
+  }
+  for (const so of (shopOrdersData ?? []) as Array<{
+    id: string;
+    shop_id: string;
+    subtotal: number;
+    status: string;
+    created_at?: string;
+  }>) {
+    const kpi = ensureKpi(so.shop_id);
+    kpi.ordersCount += 1;
+    if (!['cancelled', 'refunded'].includes(so.status)) {
+      kpi.gmv += Number(so.subtotal || 0);
+    }
+    bumpActivity(kpi, so.created_at);
+  }
+
+  const ratingAccum = new Map<string, { sum: number; count: number }>();
+  for (const rev of (shopReviewsData ?? []) as Array<{
+    shop_id: string;
+    rating: number;
+    shop_rating?: number | null;
+    created_at?: string;
+  }>) {
+    const kpi = ensureKpi(rev.shop_id);
+    const val = Number(rev.shop_rating ?? rev.rating ?? 0);
+    if (val > 0) {
+      const cur = ratingAccum.get(rev.shop_id) ?? { sum: 0, count: 0 };
+      cur.sum += val;
+      cur.count += 1;
+      ratingAccum.set(rev.shop_id, cur);
+    }
+    bumpActivity(kpi, rev.created_at);
+  }
+  for (const [shopId, { sum, count }] of ratingAccum.entries()) {
+    const kpi = ensureKpi(shopId);
+    kpi.reviewsCount = count;
+    kpi.avgRating = Number((sum / count).toFixed(2));
+  }
 
   // Merge emails from Auth Admin API if available
   const emailById = new Map<string, string>();
@@ -140,8 +222,10 @@ export default async function AdminPage() {
           <AdminDashboardClient
             pendingRecipes={(pendingRecipes as Recipe[]) ?? []}
             pendingRequests={pendingRequests ?? []}
-            pendingShops={(pendingShops as Shop[]) ?? []}
-            activeShops={(activeShops as Shop[]) ?? []}
+            pendingShops={pendingShops}
+            activeShops={activeShops}
+            allShops={allShops}
+            shopKpis={kpiMap}
             allOrders={(allOrders as unknown as AdminOrderSummary[]) ?? []}
             payouts={(payouts as PayoutRequest[]) ?? []}
             defaultCommissionRate={defaultRate}

@@ -13,9 +13,6 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
-  Clock,
-  XCircle,
-  ArrowRight,
   FileText,
   Trash2,
   Loader2,
@@ -56,84 +53,6 @@ export default function ShopRegisterClient({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-
-  if (existingShop && existingShop.status === 'approved') {
-    return (
-      <div className="max-w-2xl mx-auto py-10">
-        <div className="bg-surface border border-border rounded-2xl p-8 flex flex-col items-center text-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-primary/15 text-primary flex items-center justify-center">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <h1 className="text-2xl font-semibold font-display text-ink">
-            Toko Anda Sudah Disetujui!
-          </h1>
-          <p className="text-sm text-ink-muted max-w-md">
-            Toko <span className="font-bold text-ink">{existingShop.name}</span> telah aktif.
-            Kelola produk meal-kit, pengiriman, dan pesanan Anda melalui Dashboard Toko.
-          </p>
-          <div className="flex items-center gap-3 mt-2">
-            <Link
-              href="/shop/dashboard"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 transition-colors"
-            >
-              <span>Buka Dashboard Toko</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-            <Link
-              href={`/shops/${existingShop.slug}`}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-border bg-surface-muted text-ink text-xs font-bold hover:border-primary transition-colors"
-            >
-              Lihat Halaman Toko
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (existingShop && existingShop.status === 'pending') {
-    return (
-      <div className="max-w-2xl mx-auto py-10">
-        <div className="bg-surface border border-border rounded-2xl p-8 flex flex-col items-center text-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-secondary/15 text-secondary flex items-center justify-center">
-            <Clock className="w-6 h-6" />
-          </div>
-          <h1 className="text-2xl font-semibold font-display text-ink">
-            Menunggu Verifikasi Admin
-          </h1>
-          <p className="text-sm text-ink-muted max-w-md">
-            Pendaftaran toko <span className="font-bold text-ink">{existingShop.name}</span> ({existingShop.city},{' '}
-            {existingShop.province}) sedang ditinjau oleh tim admin kami. Anda akan menerima notifikasi setelah diverifikasi.
-          </p>
-          <Link
-            href="/"
-            className="mt-2 px-5 py-2.5 rounded-xl border border-border bg-surface-muted text-ink text-xs font-bold hover:border-primary transition-colors"
-          >
-            Kembali ke Beranda
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  if (existingShop && existingShop.status === 'suspended') {
-    return (
-      <div className="max-w-2xl mx-auto py-10">
-        <div className="bg-surface border border-accent/30 rounded-2xl p-8 flex flex-col items-center text-center gap-4">
-          <div className="w-12 h-12 rounded-full bg-accent/15 text-accent flex items-center justify-center">
-            <XCircle className="w-6 h-6" />
-          </div>
-          <h1 className="text-2xl font-semibold font-display text-ink">
-            Toko Ditangguhkan
-          </h1>
-          <p className="text-sm text-ink-muted max-w-md">
-            Toko <span className="font-bold text-ink">{existingShop.name}</span> sedang ditangguhkan.
-            {existingShop.rejection_reason ? ` Alasan: ${existingShop.rejection_reason}` : ''}
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   const handleNameChange = (value: string) => {
     setName(value);
@@ -187,7 +106,8 @@ export default function ShopRegisterClient({
     setErrorMsg('');
     setSuccessMsg('');
 
-    if (documents.length === 0) {
+    const hasExistingDocs = (existingShop?.shop_documents?.length ?? 0) > 0;
+    if (documents.length === 0 && !hasExistingDocs) {
       setErrorMsg('Silakan unggah minimal 1 dokumen verifikasi toko (NIB, P-IRT, atau Halal).');
       return;
     }
@@ -209,6 +129,7 @@ export default function ShopRegisterClient({
         setErrorMsg(result.error);
       } else {
         setSuccessMsg('Pendaftaran toko berhasil dikirim dan sedang menunggu verifikasi admin!');
+        router.push('/shop/status');
         router.refresh();
       }
     } catch (err: unknown) {
@@ -238,6 +159,15 @@ export default function ShopRegisterClient({
           <span className="font-bold">Pengajuan Sebelumnya Ditolak</span>
           <span>Alasan: {existingShop.rejection_reason || 'Tidak memenuhi ketentuan.'}</span>
           <span className="text-ink-muted">Silakan perbaiki data dan ajukan kembali di bawah ini.</span>
+        </div>
+      )}
+
+      {existingShop?.status === 'closed' && (
+        <div className="p-4 rounded-xl bg-surface-muted border border-border text-ink text-xs flex flex-col gap-1">
+          <span className="font-bold">Ajukan Buka Toko Kembali</span>
+          <span className="text-ink-muted">
+            Toko Anda sebelumnya ditutup{existingShop.closed_reason ? ` (${existingShop.closed_reason})` : ''}. Perbarui informasi jika diperlukan lalu kirim ulang pengajuan untuk verifikasi admin.
+          </span>
         </div>
       )}
 

@@ -23,7 +23,7 @@ export async function addToCartAction(rawInput: z.infer<typeof AddCartSchema>) {
     // Validate product & shop status & stock
     const { data: product, error: prodErr } = await supabase
       .from('products')
-      .select('id, stock, status, shops!inner(id, status, is_open, holiday_mode)')
+      .select('id, stock, status, shops!inner(id, owner_id, status, is_open, holiday_mode)')
       .eq('id', productId)
       .maybeSingle();
 
@@ -32,10 +32,15 @@ export async function addToCartAction(rawInput: z.infer<typeof AddCartSchema>) {
     }
 
     const shopInfo = product.shops as unknown as {
+      owner_id: string;
       status: string;
       is_open: boolean;
       holiday_mode: boolean;
     };
+
+    if (shopInfo.owner_id === user.id) {
+      return { error: 'Pemilik toko tidak dapat membeli produk dari toko sendiri.' };
+    }
 
     if (product.status !== 'active' || shopInfo.status !== 'approved') {
       return { error: 'Produk ini tidak tersedia.' };

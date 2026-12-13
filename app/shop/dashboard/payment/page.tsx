@@ -1,8 +1,8 @@
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import ShopPaymentClient from './ShopPaymentClient';
 
 export default async function ShopPaymentPage() {
-  const { supabase, shop } = await requireApprovedShop();
+  const { supabase, shop } = await requireShopAccess();
 
   const { data: settings } = await supabase
     .from('shop_payment_settings')

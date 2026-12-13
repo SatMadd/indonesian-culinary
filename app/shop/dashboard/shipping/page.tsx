@@ -1,8 +1,8 @@
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import ShopShippingClient from './ShopShippingClient';
 
 export default async function ShopShippingPage() {
-  const { supabase, shop } = await requireApprovedShop();
+  const { supabase, shop } = await requireShopAccess();
 
   const { data: settings } = await supabase
     .from('shipping_settings')

@@ -18,6 +18,15 @@ export default async function ShopRegisterPage() {
     .eq('owner_id', user.id)
     .maybeSingle();
 
+  if (
+    existingShop &&
+    (existingShop.status === 'pending' ||
+      existingShop.status === 'approved' ||
+      existingShop.status === 'suspended')
+  ) {
+    redirect('/shop/status');
+  }
+
   return (
     <div className="min-h-screen bg-bg font-sans flex flex-col transition-colors">
       <Navbar />

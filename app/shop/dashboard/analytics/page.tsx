@@ -1,4 +1,4 @@
-import { requireApprovedShop } from '@/lib/auth/guards';
+import { requireShopAccess } from '@/lib/auth/guards';
 import { getDefaultAnalyticsDateRange } from '@/lib/format';
 import ShopAnalyticsClient from './ShopAnalyticsClient';
 
@@ -7,7 +7,7 @@ export default async function ShopAnalyticsPage({
 }: {
   searchParams: Promise<{ from?: string; to?: string }>;
 }) {
-  const { supabase, shop } = await requireApprovedShop();
+  const { supabase, shop } = await requireShopAccess();
   const sp = await searchParams;
   const defaults = getDefaultAnalyticsDateRange(30);
   const toDate = sp.to || defaults.toDate;

@@ -81,8 +81,14 @@ export interface Shop {
   phone: string;
   status: ShopStatus;
   rejection_reason?: string | null;
+  suspension_reason?: string | null;
+  closed_reason?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  suspended_at?: string | null;
+  closed_at?: string | null;
   is_open: boolean;
   holiday_mode: boolean;
   commission_rate: number;

@@ -130,8 +130,20 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function RecipePage({ params }: PageProps) {
   const { slug } = await params;
-  const { recipe, notFoundReason, sellerProducts, recipeRating, shopRatings } =
-    await getRecipeWithSellers(slug);
+  const cookieStore = await cookies();
+  const supabase = createClient(cookieStore);
+  const [{ recipe, notFoundReason, sellerProducts, recipeRating, shopRatings }, { data: authData }] =
+    await Promise.all([getRecipeWithSellers(slug), supabase.auth.getUser()]);
+
+  let canSellRecipe = false;
+  if (authData?.user && recipe?.id) {
+    const { data: ownShop } = await supabase
+      .from('shops')
+      .select('id, status')
+      .eq('owner_id', authData.user.id)
+      .maybeSingle();
+    canSellRecipe = ownShop?.status === 'approved';
+  }
 
   return (
     <div className="min-h-screen bg-bg font-sans flex flex-col transition-colors">
@@ -146,6 +158,7 @@ export default async function RecipePage({ params }: PageProps) {
             sellerProducts={sellerProducts}
             recipeRating={recipeRating}
             shopRatings={shopRatings}
+            canSellRecipe={canSellRecipe}
           />
         </main>
       </div>

@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import { saveProductAction, toggleProductStatusAction } from '../actions';
@@ -15,6 +16,7 @@ import {
   Upload,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   X,
 } from 'lucide-react';
@@ -24,6 +26,11 @@ interface ProductsManagerClientProps {
   ownerId: string;
   initialProducts: Product[];
   approvedRecipes: Recipe[];
+  canActivateProducts?: boolean;
+  missingPrerequisites?: string[];
+  initialRecipeId?: number;
+  openCreate?: boolean;
+  isSuspended?: boolean;
 }
 
 const DEFAULT_SERVING_OPTIONS: ServingOption[] = [
@@ -36,20 +43,34 @@ export default function ProductsManagerClient({
   ownerId,
   initialProducts,
   approvedRecipes,
+  canActivateProducts = true,
+  missingPrerequisites = [],
+  initialRecipeId,
+  openCreate = false,
+  isSuspended = false,
 }: ProductsManagerClientProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
 
+  const preselectedRecipe =
+    (initialRecipeId
+      ? approvedRecipes.find((r) => Number(r.id) === initialRecipeId)
+      : undefined) || approvedRecipes[0];
+
   const [products, setProducts] = useState<Product[]>(initialProducts);
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(Boolean(openCreate && !isSuspended && preselectedRecipe));
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
 
   const [recipeSearch, setRecipeSearch] = useState('');
   const [selectedRecipeId, setSelectedRecipeId] = useState<number>(
-    Number(approvedRecipes[0]?.id || 0),
+    Number(preselectedRecipe?.id || 0),
   );
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState(
+    openCreate && preselectedRecipe ? `Meal-Kit ${preselectedRecipe.title}` : '',
+  );
+  const [description, setDescription] = useState(
+    openCreate && preselectedRecipe ? preselectedRecipe.description || '' : '',
+  );
   const [kitType, setKitType] = useState<KitType>('raw');
   const [stock, setStock] = useState(20);
   const [servingOptions, setServingOptions] = useState<ServingOption[]>(DEFAULT_SERVING_OPTIONS);
@@ -58,8 +79,10 @@ export default function ProductsManagerClient({
   const [allergensText, setAllergensText] = useState('');
   const [halalStatus, setHalalStatus] = useState<HalalStatus>('self_declared');
   const [excludedIngredientIds, setExcludedIngredientIds] = useState<number[]>([]);
-  const [status, setStatus] = useState<ProductStatus>('active');
-  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [status, setStatus] = useState<ProductStatus>(canActivateProducts ? 'active' : 'draft');
+  const [imageUrls, setImageUrls] = useState<string[]>(
+    openCreate && preselectedRecipe?.image_url ? [preselectedRecipe.image_url] : [],
+  );
   const [newImageUrl, setNewImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -72,8 +95,8 @@ export default function ProductsManagerClient({
     if (!q) return approvedRecipes;
     return approvedRecipes.filter(
       (r) =>
-        r.title.toLowerCase().includes(q) ||
-        r.region.toLowerCase().includes(q),
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.region || '').toLowerCase().includes(q),
     );
   }, [approvedRecipes, recipeSearch]);
 
@@ -96,7 +119,7 @@ export default function ProductsManagerClient({
     setAllergensText('');
     setHalalStatus('self_declared');
     setExcludedIngredientIds([]);
-    setStatus('active');
+    setStatus(canActivateProducts ? 'active' : 'draft');
     setImageUrls(firstRecipe?.image_url ? [firstRecipe.image_url] : []);
     setErrorMsg('');
     setSuccessMsg('');
@@ -271,15 +294,41 @@ export default function ProductsManagerClient({
             Pilih resep terkurasi dan atur harga, stok, varian porsi, serta bahan yang disertakan.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateForm}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Tambah Produk Kit</span>
-        </button>
+        {!isSuspended && (
+          <button
+            type="button"
+            onClick={openCreateForm}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Produk Kit</span>
+          </button>
+        )}
       </div>
+
+      {!canActivateProducts && !isSuspended && (
+        <div className="p-4 rounded-xl bg-secondary/10 border border-secondary/30 text-xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-secondary flex-shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold text-ink block">
+                Aktivasi Produk Diblokir Sementara
+              </span>
+              <span className="text-ink-muted">
+                Lengkapi {missingPrerequisites.join(' dan ')} sebelum mengaktifkan produk. Anda tetap dapat menyimpan produk sebagai Draft/Nonaktif.
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link href="/shop/dashboard/payment" className="px-3 py-1.5 rounded-lg bg-surface border border-border font-bold text-primary hover:border-primary">
+              Pembayaran
+            </Link>
+            <Link href="/shop/dashboard/shipping" className="px-3 py-1.5 rounded-lg bg-surface border border-border font-bold text-primary hover:border-primary">
+              Pengiriman
+            </Link>
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-3 rounded-xl bg-accent/10 border border-accent/25 text-accent text-xs font-semibold flex items-center gap-2">
@@ -637,24 +686,26 @@ export default function ProductsManagerClient({
                       / {product.serving_size} porsi ({product.kit_type === 'raw' ? 'Mentah' : 'Setengah Matang'})
                     </span>
                   </p>
-                  <div className="flex items-center gap-2 mt-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditForm(product)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-primary text-[11px] font-bold text-ink cursor-pointer"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleStatus(product)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-secondary text-[11px] font-bold text-ink-muted hover:text-ink cursor-pointer"
-                    >
-                      <Power className="w-3 h-3" />
-                      {product.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
-                    </button>
-                  </div>
+                  {!isSuspended && (
+                    <div className="flex items-center gap-2 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(product)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-primary text-[11px] font-bold text-ink cursor-pointer"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStatus(product)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border hover:border-secondary text-[11px] font-bold text-ink-muted hover:text-ink cursor-pointer"
+                      >
+                        <Power className="w-3 h-3" />
+                        {product.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
