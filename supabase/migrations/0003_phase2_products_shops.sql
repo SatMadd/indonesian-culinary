@@ -160,10 +160,10 @@ CREATE POLICY "products_public_read_active"
     public.is_admin()
     OR EXISTS (
       SELECT 1 FROM public.shops s
-      WHERE s.id = shop_id
+      WHERE s.id = products.shop_id
         AND (
           s.owner_id = (select auth.uid())
-          OR (status = 'active' AND s.status = 'approved' AND s.is_open = true AND s.holiday_mode = false)
+          OR (products.status = 'active' AND s.status = 'approved' AND s.is_open = true AND s.holiday_mode = false)
         )
     )
   );

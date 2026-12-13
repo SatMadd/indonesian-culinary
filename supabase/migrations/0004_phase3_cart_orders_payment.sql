@@ -432,7 +432,7 @@ CREATE POLICY "orders_select_own_or_shop_or_admin"
       SELECT 1
       FROM public.shop_orders so
       JOIN public.shops s ON s.id = so.shop_id
-      WHERE so.order_id = id AND s.owner_id = (select auth.uid())
+      WHERE so.order_id = orders.id AND s.owner_id = (select auth.uid())
     )
   );
 

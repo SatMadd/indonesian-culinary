@@ -48,7 +48,10 @@ SELECT
   r.title,
   r.slug,
   r.status,
-  COALESCE(array_length(r.ingredients, 1), 0) AS legacy_ingredients_count
+  CASE
+    WHEN jsonb_typeof(r.ingredients::jsonb) = 'array' THEN jsonb_array_length(r.ingredients::jsonb)
+    ELSE 0
+  END AS legacy_ingredients_count
 FROM public.recipes_db r
 LEFT JOIN public.recipe_ingredients ri ON ri.recipe_id = r.id
 WHERE ri.id IS NULL

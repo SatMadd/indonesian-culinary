@@ -110,7 +110,7 @@ WITH (security_invoker = true) AS
 SELECT
   s.id AS shop_id,
   s.name AS shop_name,
-  COALESCE(round(avg(COALESCE(r.shop_rating, r.rating))::numeric, 2), 5.00)::numeric(4,2) AS avg_rating,
+  COALESCE(round(avg(COALESCE(r.shop_rating, r.rating))::numeric, 2), 5.00) AS avg_rating,
   count(r.id)::integer AS review_count
 FROM public.shops s
 LEFT JOIN public.shop_reviews r ON r.shop_id = s.id
@@ -503,10 +503,10 @@ CREATE POLICY "shop_reviews_customer_insert"
       FROM public.order_items oi
       JOIN public.shop_orders so ON so.id = oi.shop_order_id
       JOIN public.orders o ON o.id = so.order_id
-      WHERE oi.id = order_item_id
-        AND oi.product_id = product_id
-        AND so.id = shop_order_id
-        AND so.shop_id = shop_id
+      WHERE oi.id = shop_reviews.order_item_id
+        AND oi.product_id = shop_reviews.product_id
+        AND so.id = shop_reviews.shop_order_id
+        AND so.shop_id = shop_reviews.shop_id
         AND o.user_id = (select auth.uid())
         AND so.status = 'completed'
     )

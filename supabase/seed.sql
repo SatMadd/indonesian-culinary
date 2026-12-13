@@ -42,8 +42,8 @@ BEGIN
         'Soto ayam hangat kuah kuning gurih dengan taburan koya, seledri, dan jeruk nipis.',
         'https://images.unsplash.com/photo-1541832676-9b763b0239ab?w=800&auto=format&fit=crop&q=80',
         'Jawa', 20, 40, 4,
-        ARRAY['500 gram ayam kampung, potong 4 bagian', '2 liter air', '2 batang serai, memarkan', '3 lembar daun jeruk', '8 butir bawang merah', '5 siung bawang putih'],
-        ARRAY['Rebus ayam bersama serai dan daun salam hingga empuk.', 'Tumis bumbu halus hingga harum lalu masukkan ke kuah.', 'Sajikan hangat dengan koya dan jeruk nipis.'],
+        to_jsonb(ARRAY['500 gram ayam kampung, potong 4 bagian', '2 liter air', '2 batang serai, memarkan', '3 lembar daun jeruk', '8 butir bawang merah', '5 siung bawang putih']),
+        to_jsonb(ARRAY['Rebus ayam bersama serai dan daun salam hingga empuk.', 'Tumis bumbu halus hingga harum lalu masukkan ke kuah.', 'Sajikan hangat dengan koya dan jeruk nipis.']),
         true, 'mudah', 'approved', 'Chef Enaknyo'
       ),
       (
@@ -52,8 +52,8 @@ BEGIN
         'Rendang daging sapi empuk dimasak perlahan dengan santan kental dan rempah Minang.',
         'https://images.unsplash.com/photo-1555939594-58d7cb561ad1?w=800&auto=format&fit=crop&q=80',
         'Padang', 30, 120, 6,
-        ARRAY['1 kg daging sapi has dalam', '1 liter santan kental', '100 gram cabai merah keriting', '10 butir bawang merah', '6 siung bawang putih', '2 batang serai'],
-        ARRAY['Haluskan bumbu lalu tumis bersama serai dan daun kunyit.', 'Masukkan santan dan daging sapi, masak dengan api kecil hingga mengering dan berminyak.'],
+        to_jsonb(ARRAY['1 kg daging sapi has dalam', '1 liter santan kental', '100 gram cabai merah keriting', '10 butir bawang merah', '6 siung bawang putih', '2 batang serai']),
+        to_jsonb(ARRAY['Haluskan bumbu lalu tumis bersama serai dan daun kunyit.', 'Masukkan santan dan daging sapi, masak dengan api kecil hingga mengering dan berminyak.']),
         true, 'sulit', 'approved', 'Chef Enaknyo'
       ),
       (
@@ -62,8 +62,8 @@ BEGIN
         'Ayam kecap manis gurih dengan saus kental yang meresap sempurna untuk keluarga.',
         'https://images.unsplash.com/photo-1598515214211-89d3c73ae83b?w=800&auto=format&fit=crop&q=80',
         'Sunda', 15, 25, 4,
-        ARRAY['500 gram ayam potong', '5 sdm kecap manis', '1 buah bawang bombay', '3 siung bawang putih', '2 cm jahe', '150 ml air'],
-        ARRAY['Goreng ayam setengah matang.', 'Tumis bawang putih, jahe, dan bombay hingga layu, masukkan ayam dan kecap manis, masak hingga meresap.'],
+        to_jsonb(ARRAY['500 gram ayam potong', '5 sdm kecap manis', '1 buah bawang bombay', '3 siung bawang putih', '2 cm jahe', '150 ml air']),
+        to_jsonb(ARRAY['Goreng ayam setengah matang.', 'Tumis bawang putih, jahe, dan bombay hingga layu, masukkan ayam dan kecap manis, masak hingga meresap.']),
         true, 'mudah', 'approved', 'Chef Enaknyo'
       ),
       (
@@ -72,8 +72,8 @@ BEGIN
         'Nasi goreng gurih dengan terasi, bawang merah, telur, dan acar segar.',
         'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=800&auto=format&fit=crop&q=80',
         'Jawa', 10, 15, 2,
-        ARRAY['400 gram nasi putih dingin', '2 butir telur ayam', '5 butir bawang merah', '3 siung bawang putih', '2 sdm kecap manis', '1 sdt terasi bakar'],
-        ARRAY['Tumis bumbu halus hingga harum, masukkan telur dan orak-arik.', 'Masukkan nasi dan kecap manis, aduk dengan api besar hingga berasap.'],
+        to_jsonb(ARRAY['400 gram nasi putih dingin', '2 butir telur ayam', '5 butir bawang merah', '3 siung bawang putih', '2 sdm kecap manis', '1 sdt terasi bakar']),
+        to_jsonb(ARRAY['Tumis bumbu halus hingga harum, masukkan telur dan orak-arik.', 'Masukkan nasi dan kecap manis, aduk dengan api besar hingga berasap.']),
         true, 'mudah', 'approved', 'Chef Enaknyo'
       ),
       (
@@ -82,8 +82,8 @@ BEGIN
         'Sate ayam bakar dengan bumbu kacang gurih manis dan taburan bawang goreng.',
         'https://images.unsplash.com/photo-1529042410759-befb1204b468?w=800&auto=format&fit=crop&q=80',
         'Jawa', 25, 20, 4,
-        ARRAY['500 gram dada ayam fillet', '200 gram kacang tanah goreng', '4 siung bawang putih', '4 sdm kecap manis', '2 buah jeruk limau'],
-        ARRAY['Tusuk daging ayam, lumuri kecap.', 'Haluskan kacang goreng dan bumbu untuk saus, bakar sate hingga matang kecokelatan.'],
+        to_jsonb(ARRAY['500 gram dada ayam fillet', '200 gram kacang tanah goreng', '4 siung bawang putih', '4 sdm kecap manis', '2 buah jeruk limau']),
+        to_jsonb(ARRAY['Tusuk daging ayam, lumuri kecap.', 'Haluskan kacang goreng dan bumbu untuk saus, bakar sate hingga matang kecokelatan.']),
         true, 'sedang', 'approved', 'Chef Enaknyo'
       ),
       (
@@ -92,8 +92,8 @@ BEGIN
         'Soto daging khas Betawi berkuah santan dan susu evaporasi yang gurih lembut.',
         'https://images.unsplash.com/photo-1547592166-23ac45744acd?w=800&auto=format&fit=crop&q=80',
         'Betawi', 25, 60, 4,
-        ARRAY['500 gram daging sapi sandung lamur', '250 ml santan cair', '200 ml susu evaporasi', '2 batang serai', '3 butir kapulaga', '2 buah kentang goreng'],
-        ARRAY['Rebus daging hingga empuk.', 'Tumis bumbu halus dan rempah, tuang ke kuah kaldu bersama santan dan susu.'],
+        to_jsonb(ARRAY['500 gram daging sapi sandung lamur', '250 ml santan cair', '200 ml susu evaporasi', '2 batang serai', '3 butir kapulaga', '2 buah kentang goreng']),
+        to_jsonb(ARRAY['Rebus daging hingga empuk.', 'Tumis bumbu halus dan rempah, tuang ke kuah kaldu bersama santan dan susu.']),
         false, 'sedang', 'approved', 'Chef Enaknyo'
       )
     ON CONFLICT (slug) DO NOTHING;
@@ -222,7 +222,7 @@ BEGIN
 
         IF v_prod_id IS NOT NULL THEN
           INSERT INTO public.product_images (product_id, image_url, is_primary, sort_order)
-          VALUES (v_prod_id, v_recipe.image_url, true, 1);
+          VALUES (v_prod_id, COALESCE(NULLIF(btrim(v_recipe.image_url), ''), 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80'), true, 1);
         END IF;
       END LOOP;
     END IF;

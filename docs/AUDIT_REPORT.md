@@ -112,4 +112,17 @@
 - `lib/data/recipes.ts`: No longer imported anywhere at runtime (superseded by `0007_fix_recipes_approval_and_seed.sql`). Kept intact until you approve deletion.
 - `public/file.svg`, `public/globe.svg`, `public/next.svg`, `public/vercel.svg`, `public/window.svg`: Default `create-next-app` starter SVGs, unused in the app. Kept until you approve deletion.
 - Internal type exports (`ChangeRequestRecord`, `ShopRegisterInput`, `ChartPoint`, `AuthContext`, `Province`, `ParsedIngredient`, `SimOrderItem`, `SimProductStock`, `SimOrderState`, `ShippingZone`, `normalizeLocation`, `RecipeIngredient`, `Favorite`, `ShopDocument`, `ShopOrder`): Left exported as harmless TypeScript definitions / test helpers.
-- `supabase/migrations/*.sql`: Ready in `/supabase/migrations/`, awaiting execution in your Supabase SQL Editor because this environment has no outbound DNS/network access to `cjfpqikdjejtklihaeen.supabase.co`.
+- `supabase/migrations/*.sql`: Ready in `/supabase/migrations/` and validated cleanly twice in a row (idempotency check) on a local PostgreSQL (`PGlite`) sandbox loaded with all `1,338` live `recipes_db` rows, awaiting execution in your Supabase SQL Editor.
+
+---
+
+## Live Schema Verification & SQL Chain Hardening (Follow-Up)
+- **Live PostgREST OpenAPI + Data Inspection** (`https://cjfpqikdjejtklihaeen.supabase.co`):
+  - **Existing DB tables & RPC**: `recipes_db` (`1,338` rows; all `1,338` currently `status = 'approved'`; `ingredients` and `steps` are **`jsonb`** arrays; `servings` is `smallint`; `category` column absent), `profiles` (`4` rows; `role` `default: user`, values `'user'` / `'admin'`), `favorites` (`5` rows), `recipe_change_requests` (`1` row), `recipes_archive` (`0` rows; `ingredients` and `steps` are **`jsonb`**), `rpc/is_admin`.
+  - **Migrations applied so far**: **None** of `0001`–`0006` had applied (`shops`, `products`, `ingredients`, `recipe_ingredients`, `orders`, `shop_orders`, `payout_ledger`, etc. do not exist yet). This explains why `/recipes/resep-terong-balado` returned `"Resep Tidak Ditemukan"` in the app even though `anon` can read `recipes_db` (`resep-terong-balado`, id `1284`, `status = 'approved'`): `app/recipes/[slug]/page.tsx` joins `recipe_ingredients(*, ingredients(*))`, which failed because `0001` had not run.
+- **SQL Type & Postgres Compatibility Fixes Applied**:
+  - `0001_phase1_foundation.sql`: Dropped existing `CHECK` constraints on `profiles.role` **before** migrating `'user' -> 'customer'` and updated column default `DEFAULT 'customer'`.
+  - `0002_phase1_migrate_ingredients.sql` & `0007_fix_recipes_approval_and_seed.sql`: Replaced `FOREACH ... IN ARRAY rec.ingredients` with `jsonb_array_elements_text(rec.ingredients::jsonb)` (matching real `jsonb` column type); wrapped all 17 `ingredients`/`steps` arrays in `to_jsonb(ARRAY[...])`; moved `slug` deduplication + `UNIQUE (slug)` enforcement before `ON CONFLICT (slug) DO NOTHING`.
+  - `0003_phase2_products_shops.sql`, `0004_phase3_cart_orders_payment.sql`, `0006_phase4_fulfillment_payouts_reviews.sql`: Qualified `products.status`, `orders.id`, `shop_reviews.*` inside RLS subqueries; kept `v_shop_average_rating.avg_rating` type as `numeric` so `0006` cleanly replaces `0005`'s view.
+  - `supabase/seed.sql` & `supabase/seed_repair.sql`: Wrapped `ingredients`/`steps` in `to_jsonb(ARRAY[...])`, guarded `NULL` `image_url`, fixed `v_max_per_shop integer := 6` typo (`integera`), and wrapped `ORDER BY` expressions in a subquery `cand`.
+  - `supabase/diagnostics/recipes_check.sql`: Replaced `array_length(r.ingredients, 1)` with `jsonb_array_length(r.ingredients::jsonb)`.

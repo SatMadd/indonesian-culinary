@@ -78,38 +78,41 @@ BEGIN
       EXIT WHEN v_assigned_count >= v_target_sellers;
 
       FOR v_shop IN
-        SELECT
-          s.id,
-          s.name,
-          s.slug,
-          s.city,
-          s.province,
-          (SELECT count(DISTINCT p2.recipe_id) FROM public.products p2 WHERE p2.shop_id = s.id AND p2.status = 'active') AS recipe_cnt,
-          CASE
-            WHEN lower(v_recipe.region) = 'padang' AND s.province IN ('Sumatera Barat', 'Sumatera Utara') THEN 0
-            WHEN lower(v_recipe.region) = 'betawi' AND s.province = 'DKI Jakarta' THEN 0
-            WHEN lower(v_recipe.region) = 'sunda' AND s.province = 'Jawa Barat' THEN 0
-            WHEN lower(v_recipe.region) = 'jawa' AND s.province IN ('DI Yogyakarta', 'Jawa Timur', 'Jawa Tengah', 'DKI Jakarta') THEN 0
-            WHEN lower(v_recipe.region) LIKE '%bali%' AND s.province = 'Bali' THEN 0
-            WHEN lower(v_recipe.region) LIKE '%sulawesi%' AND s.province IN ('Sulawesi Selatan', 'Sulawesi Utara') THEN 0
-            WHEN lower(v_recipe.region) LIKE '%kalimantan%' AND s.province = 'Kalimantan Timur' THEN 0
-            WHEN lower(v_recipe.region) LIKE '%papua%' AND s.province = 'Papua' THEN 0
-            ELSE 1
-          END AS region_priority
-        FROM public.shops s
-        WHERE s.is_seed = true
-          AND s.status = 'approved'
-          AND s.is_open = true
-          AND s.holiday_mode = false
-          AND NOT EXISTS (
-            SELECT 1 FROM public.products p_ex
-            WHERE p_ex.shop_id = s.id AND p_ex.recipe_id = v_recipe.id
-          )
+        SELECT cand.*
+        FROM (
+          SELECT
+            s.id,
+            s.name,
+            s.slug,
+            s.city,
+            s.province,
+            (SELECT count(DISTINCT p2.recipe_id) FROM public.products p2 WHERE p2.shop_id = s.id AND p2.status = 'active') AS recipe_cnt,
+            CASE
+              WHEN lower(v_recipe.region) = 'padang' AND s.province IN ('Sumatera Barat', 'Sumatera Utara') THEN 0
+              WHEN lower(v_recipe.region) = 'betawi' AND s.province = 'DKI Jakarta' THEN 0
+              WHEN lower(v_recipe.region) = 'sunda' AND s.province = 'Jawa Barat' THEN 0
+              WHEN lower(v_recipe.region) = 'jawa' AND s.province IN ('DI Yogyakarta', 'Jawa Timur', 'Jawa Tengah', 'DKI Jakarta') THEN 0
+              WHEN lower(v_recipe.region) LIKE '%bali%' AND s.province = 'Bali' THEN 0
+              WHEN lower(v_recipe.region) LIKE '%sulawesi%' AND s.province IN ('Sulawesi Selatan', 'Sulawesi Utara') THEN 0
+              WHEN lower(v_recipe.region) LIKE '%kalimantan%' AND s.province = 'Kalimantan Timur' THEN 0
+              WHEN lower(v_recipe.region) LIKE '%papua%' AND s.province = 'Papua' THEN 0
+              ELSE 1
+            END AS region_priority
+          FROM public.shops s
+          WHERE s.is_seed = true
+            AND s.status = 'approved'
+            AND s.is_open = true
+            AND s.holiday_mode = false
+            AND NOT EXISTS (
+              SELECT 1 FROM public.products p_ex
+              WHERE p_ex.shop_id = s.id AND p_ex.recipe_id = v_recipe.id
+            )
+        ) cand
         ORDER BY
           -- First slot prefers region match; subsequent slots allow cross-region variety
-          CASE WHEN v_assigned_count = 0 THEN region_priority ELSE 0 END ASC,
-          recipe_cnt ASC,
-          md5(s.id::text || '-' || v_recipe.id::text) ASC
+          CASE WHEN v_assigned_count = 0 THEN cand.region_priority ELSE 0 END ASC,
+          cand.recipe_cnt ASC,
+          md5(cand.id::text || '-' || v_recipe.id::text) ASC
       LOOP
         EXIT WHEN v_assigned_count >= v_target_sellers;
         IF v_pass = 1 AND v_shop.recipe_cnt >= v_max_per_shop THEN
@@ -153,7 +156,7 @@ BEGIN
 
         IF v_prod_id IS NOT NULL THEN
           INSERT INTO public.product_images (product_id, image_url, is_primary, sort_order)
-          VALUES (v_prod_id, v_recipe.image_url, true, 1);
+          VALUES (v_prod_id, COALESCE(NULLIF(btrim(v_recipe.image_url), ''), 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80'), true, 1);
           v_assigned_count := v_assigned_count + 1;
         END IF;
       END LOOP;
@@ -223,7 +226,7 @@ BEGIN
 
       IF v_prod_id IS NOT NULL THEN
         INSERT INTO public.product_images (product_id, image_url, is_primary, sort_order)
-        VALUES (v_prod_id, v_recipe.image_url, true, 1);
+        VALUES (v_prod_id, COALESCE(NULLIF(btrim(v_recipe.image_url), ''), 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=800&auto=format&fit=crop&q=80'), true, 1);
       END IF;
 
       v_assigned_count := v_assigned_count + 1;

@@ -1,4 +1,4 @@
--- Phase 1.2: Migrate existing recipes_db.ingredients[] text arrays
+-- Phase 1.2: Migrate existing recipes_db.ingredients (jsonb array)
 -- into normalized public.ingredients and public.recipe_ingredients.
 -- Keeps recipes_db.ingredients untouched until migration is verified.
 
@@ -22,8 +22,16 @@ BEGIN
       CONTINUE;
     END IF;
 
+    -- Real recipes_db.ingredients column is jsonb (JSON array of strings)
+    IF jsonb_typeof(rec.ingredients::jsonb) IS DISTINCT FROM 'array' THEN
+      CONTINUE;
+    END IF;
+
     idx := 0;
-    FOREACH raw_line IN ARRAY rec.ingredients LOOP
+    FOR raw_line IN
+      SELECT elem
+      FROM jsonb_array_elements_text(rec.ingredients::jsonb) AS elem
+    LOOP
       idx := idx + 1;
       cleaned := btrim(raw_line);
       IF cleaned = '' THEN

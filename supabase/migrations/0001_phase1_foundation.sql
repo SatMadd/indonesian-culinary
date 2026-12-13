@@ -7,12 +7,31 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'customer',
   ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 
+-- Drop existing role check constraint(s) BEFORE migrating legacy 'user' roles to 'customer'
+ALTER TABLE public.profiles
+  DROP CONSTRAINT IF EXISTS profiles_role_check;
+
+DO $$
+DECLARE
+  r RECORD;
+BEGIN
+  FOR r IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.profiles'::regclass
+      AND contype = 'c'
+      AND pg_get_constraintdef(oid) ILIKE '%role%'
+  LOOP
+    EXECUTE format('ALTER TABLE public.profiles DROP CONSTRAINT IF EXISTS %I', r.conname);
+  END LOOP;
+END $$;
+
+ALTER TABLE public.profiles
+  ALTER COLUMN role SET DEFAULT 'customer';
+
 UPDATE public.profiles
 SET role = 'customer'
 WHERE role IS NULL OR role NOT IN ('customer', 'shop_owner', 'admin');
-
-ALTER TABLE public.profiles
-  DROP CONSTRAINT IF EXISTS profiles_role_check;
 
 ALTER TABLE public.profiles
   ADD CONSTRAINT profiles_role_check CHECK (role IN ('customer', 'shop_owner', 'admin'));
