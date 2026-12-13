@@ -23,10 +23,12 @@ import {
 import type { Product, Recipe } from '@/types';
 import { formatIDR } from '@/lib/format';
 import { addToCartAction } from '@/app/cart/actions';
+import { submitRecipeDeleteRequestAction } from '@/app/write/actions';
 
 interface RecipeDetailClientProps {
   recipe: Recipe | null;
   slug: string;
+  notFoundReason?: 'missing' | 'pending' | 'rejected' | null;
   sellerProducts?: Product[];
   recipeRating?: { avg_rating: number; review_count: number } | null;
   shopRatings?: Record<string, { avg_rating: number; review_count: number }>;
@@ -35,6 +37,7 @@ interface RecipeDetailClientProps {
 export default function RecipeDetailClient({
   recipe,
   slug,
+  notFoundReason = null,
   sellerProducts = [],
   recipeRating = null,
   shopRatings = {},
@@ -121,18 +124,10 @@ export default function RecipeDetailClient({
     if (!confirm('Apakah Anda yakin ingin mengajukan penghapusan resep ini?')) return;
 
     setErrorMsg('');
-    const { error } = await supabase.from('recipe_change_requests').insert([
-      {
-        recipe_id: Number(recipe.id),
-        requested_by: currentUser.id,
-        type: 'delete',
-        proposed_data: null,
-        status: 'pending',
-      },
-    ]);
+    const res = await submitRecipeDeleteRequestAction(Number(recipe.id));
 
-    if (error) {
-      setErrorMsg('Gagal mengirim usulan penghapusan: ' + error.message);
+    if (res.error) {
+      setErrorMsg('Gagal mengirim usulan penghapusan: ' + res.error);
     } else {
       alert('Usulan penghapusan resep berhasil dikirim dan sedang menunggu peninjauan admin.');
       router.refresh();
@@ -220,14 +215,40 @@ export default function RecipeDetailClient({
   };
 
   if (!recipe) {
+    const isPending = notFoundReason === 'pending';
+    const isRejected = notFoundReason === 'rejected';
     return (
       <div className="w-full max-w-md mx-auto py-24 text-center flex flex-col items-center gap-4 bg-surface p-8 rounded-2xl border border-border mt-8">
-        <div className="w-12 h-12 rounded-full bg-surface-muted text-accent flex items-center justify-center font-bold text-lg">
-          !
+        <div
+          className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg ${
+            isPending
+              ? 'bg-secondary/15 text-secondary'
+              : 'bg-surface-muted text-accent'
+          }`}
+        >
+          {isPending ? <Clock className="w-5 h-5" /> : '!'}
         </div>
-        <h2 className="text-lg font-black text-ink">Resep Tidak Ditemukan</h2>
+        <h2 className="text-lg font-black text-ink">
+          {isPending
+            ? 'Resep Menunggu Persetujuan'
+            : isRejected
+            ? 'Resep Tidak Tersedia'
+            : 'Resep Tidak Ditemukan'}
+        </h2>
         <p className="text-xs text-ink-muted leading-relaxed">
-          Resep <span className="font-mono">{slug}</span> tidak tersedia atau belum disetujui.
+          {isPending ? (
+            <>
+              Resep <span className="font-mono">{slug}</span> saat ini masih berstatus menunggu peninjauan admin dan belum dipublikasikan.
+            </>
+          ) : isRejected ? (
+            <>
+              Resep <span className="font-mono">{slug}</span> tidak tersedia untuk publik karena tidak lolos moderasi.
+            </>
+          ) : (
+            <>
+              Resep dengan slug <span className="font-mono">{slug}</span> tidak ditemukan dalam katalog kami.
+            </>
+          )}
         </p>
         <Link
           href="/"

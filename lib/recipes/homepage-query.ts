@@ -98,13 +98,3 @@ export async function fetchHomepageRecipes(
     error: error as Error | null,
   };
 }
-
-export async function getExistingFallbackSlugs(
-  supabase: SupabaseClient,
-  slugs: string[],
-): Promise<Set<string>> {
-  if (slugs.length === 0) return new Set();
-
-  const { data } = await supabase.from('recipes_db').select('slug').in('slug', slugs);
-  return new Set((data ?? []).map((row: { slug: string }) => row.slug));
-}

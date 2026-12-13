@@ -114,7 +114,8 @@ function HomepageContent() {
             .limit(40);
 
           if (searchQuery.trim()) {
-            prodQuery = prodQuery.ilike('title', `%${searchQuery.trim()}%`);
+            const q = `%${searchQuery.trim().replace(/[%_\\,]/g, (m) => `\\${m}`)}%`;
+            prodQuery = prodQuery.or(`title.ilike.${q},description.ilike.${q}`);
           }
           if (kitShopId) {
             prodQuery = prodQuery.eq('shop_id', kitShopId);

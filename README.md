@@ -40,7 +40,10 @@ Jalankan file migrasi secara berurutan di Supabase SQL Editor (atau via Supabase
 4. `supabase/migrations/0004_phase3_cart_orders_payment.sql` — Tabel `carts`, `cart_items`, `addresses`, `orders`, `shop_orders`, `order_items`, `payments`, `shipments`, `shipment_events`, RPC `confirm_mock_payment` (idempoten) dan `expire_unpaid_orders`, serta RLS.
 5. `supabase/migrations/0005_phase5_analytics_views.sql` — Tabel `shop_reviews`, indeks performa, dan view analitik (`WITH (security_invoker = true)`).
 6. `supabase/migrations/0006_phase4_fulfillment_payouts_reviews.sql` — Tabel `platform_settings`, `refunds`, `payouts`, `payout_ledger`, ekstensi ulasan pembeli terverifikasi (`v_product_average_rating`, `v_shop_average_rating`, `v_recipe_average_rating`), RPC `settle_shop_order`, `cancel_paid_shop_order`, `auto_complete_delivered_orders`, `request_shop_payout`, serta RLS.
-7. `supabase/seed.sql` — Data awal 11 toko mitra di berbagai provinsi Indonesia (`is_seed = true`) beserta resep dan produk meal-kit.
+7. `supabase/migrations/0007_fix_recipes_approval_and_seed.sql` — Memasukkan 17 resep awal ke `recipes_db`, menyetujui resep legacy (`user_id IS NULL` atau sebelum migrasi marketplace), menegakkan `NOT NULL`/`UNIQUE`, dan mengisi ulang `recipe_ingredients`.
+8. `supabase/migrations/0008_audit_hardening_triggers.sql` — Trigger `BEFORE UPDATE` untuk melindungi kolom finansial `orders` dan `shop_orders` agar tidak diubah langsung oleh klien non-admin.
+9. `supabase/seed.sql` — Data awal 11 toko mitra di berbagai provinsi Indonesia (`is_seed = true`) beserta resep dan produk meal-kit.
+10. `supabase/seed_repair.sql` — Memastikan setiap resep `approved` memiliki minimal 1–3 penawaran kit di toko seed (maks. 6 resep per toko seed) dan setiap toko seed memiliki 3–6 produk aktif.
 
 ---
 

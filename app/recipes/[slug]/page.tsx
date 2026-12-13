@@ -5,13 +5,17 @@ import Navbar from '@/components/Navbar';
 import Sidebar from '@/components/Sidebar';
 import RecipeDetailClient from '@/components/RecipeDetailClient';
 import type { Product, Recipe } from '@/types';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+export type RecipeNotFoundReason = 'missing' | 'pending' | 'rejected';
+
 async function getRecipeWithSellers(slug: string): Promise<{
   recipe: Recipe | null;
+  notFoundReason: RecipeNotFoundReason | null;
   sellerProducts: Product[];
   recipeRating: { avg_rating: number; review_count: number } | null;
   shopRatings: Record<string, { avg_rating: number; review_count: number }>;
@@ -26,7 +30,25 @@ async function getRecipeWithSellers(slug: string): Promise<{
       .maybeSingle();
 
     if (error || !data) {
-      return { recipe: null, sellerProducts: [], recipeRating: null, shopRatings: {} };
+      // Distinguish "does not exist" from "pending approval" without leaking any pending content
+      let reason: RecipeNotFoundReason = 'missing';
+      const admin = createAdminClient();
+      if (admin) {
+        const { data: statusRow } = await admin
+          .from('recipes_db')
+          .select('status')
+          .eq('slug', slug)
+          .maybeSingle();
+        if (statusRow?.status === 'pending') reason = 'pending';
+        else if (statusRow?.status === 'rejected') reason = 'rejected';
+      }
+      return {
+        recipe: null,
+        notFoundReason: reason,
+        sellerProducts: [],
+        recipeRating: null,
+        shopRatings: {},
+      };
     }
 
     const recipe = data as Recipe;
@@ -68,6 +90,7 @@ async function getRecipeWithSellers(slug: string): Promise<{
 
     return {
       recipe,
+      notFoundReason: null,
       sellerProducts,
       recipeRating: recRating
         ? { avg_rating: Number(recRating.avg_rating), review_count: Number(recRating.review_count) }
@@ -76,7 +99,13 @@ async function getRecipeWithSellers(slug: string): Promise<{
     };
   } catch (err) {
     console.error('Error fetching recipe from Supabase:', err);
-    return { recipe: null, sellerProducts: [], recipeRating: null, shopRatings: {} };
+    return {
+      recipe: null,
+      notFoundReason: 'missing',
+      sellerProducts: [],
+      recipeRating: null,
+      shopRatings: {},
+    };
   }
 }
 
@@ -101,7 +130,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function RecipePage({ params }: PageProps) {
   const { slug } = await params;
-  const { recipe, sellerProducts, recipeRating, shopRatings } = await getRecipeWithSellers(slug);
+  const { recipe, notFoundReason, sellerProducts, recipeRating, shopRatings } =
+    await getRecipeWithSellers(slug);
 
   return (
     <div className="min-h-screen bg-bg font-sans flex flex-col transition-colors">
@@ -112,6 +142,7 @@ export default async function RecipePage({ params }: PageProps) {
           <RecipeDetailClient
             recipe={recipe}
             slug={slug}
+            notFoundReason={notFoundReason}
             sellerProducts={sellerProducts}
             recipeRating={recipeRating}
             shopRatings={shopRatings}

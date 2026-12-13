@@ -8,10 +8,10 @@ import {
   PAYOUT_STATUS_TRANSITIONS,
   SHOP_ORDER_TRANSITIONS,
   SHOP_STATUS_TRANSITIONS,
-} from '../lib/state-machines.ts';
-import { calculateDomesticShippingFee, getShippingZone, isSameCity } from '../lib/shipping.ts';
-import { applyIdempotentMockPayment } from '../lib/payment-simulation.ts';
-import { formatIDR, parseIngredientLine } from '../lib/format.ts';
+} from '../lib/state-machines';
+import { calculateDomesticShippingFee, getShippingZone, isSameCity } from '../lib/shipping';
+import { applyIdempotentMockPayment } from '../lib/payment-simulation';
+import { formatIDR, parseIngredientLine } from '../lib/format';
 
 test('Order & Shop state machines allow valid transitions and block illegal ones', () => {
   assert.equal(canTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'approved'), true);
@@ -162,4 +162,97 @@ test('Phase 4 payout state machine, courier stages, and settlement commission ca
   const netAmount = gross - commissionAmount;
   assert.equal(commissionAmount, 5000);
   assert.equal(netAmount, 95000);
+});
+
+test('Recipe visibility by status & customer order isolation contracts', () => {
+  type RecipeRow = { id: number; slug: string; status: 'pending' | 'approved' | 'rejected'; user_id: string | null };
+  const recipes: RecipeRow[] = [
+    { id: 1, slug: 'resep-terong-balado', status: 'approved', user_id: null },
+    { id: 2, slug: 'draft-user-123', status: 'pending', user_id: 'user-a' },
+    { id: 3, slug: 'rejected-user-456', status: 'rejected', user_id: 'user-b' },
+  ];
+
+  const canReadRecipe = (r: RecipeRow, viewerId: string | null, isAdmin: boolean) =>
+    r.status === 'approved' || (viewerId !== null && r.user_id === viewerId) || isAdmin;
+
+  // Anon sees only approved
+  assert.deepEqual(
+    recipes.filter((r) => canReadRecipe(r, null, false)).map((r) => r.slug),
+    ['resep-terong-balado'],
+  );
+  // Author A sees approved + own pending
+  assert.deepEqual(
+    recipes.filter((r) => canReadRecipe(r, 'user-a', false)).map((r) => r.slug),
+    ['resep-terong-balado', 'draft-user-123'],
+  );
+  // Admin sees all
+  assert.equal(recipes.filter((r) => canReadRecipe(r, 'admin-1', true)).length, 3);
+
+  // Customer order isolation contract
+  const orders = [
+    { id: 'ord-a', user_id: 'cust-a', grand_total: 55000 },
+    { id: 'ord-b', user_id: 'cust-b', grand_total: 88000 },
+  ];
+  const visibleToCustA = orders.filter((o) => o.user_id === 'cust-a');
+  assert.equal(visibleToCustA.length, 1);
+  assert.equal(visibleToCustA[0].id, 'ord-a');
+});
+
+test('Product-recipe (shop_id, recipe_id, serving_size) uniqueness and non-negative stock invariant', () => {
+  const seenKeys = new Set<string>();
+  const registerProduct = (shopId: string, recipeId: number, servingSize: number, stock: number) => {
+    if (stock < 0) throw new Error('Stok tidak boleh negatif');
+    const key = `${shopId}:${recipeId}:${servingSize}`;
+    if (seenKeys.has(key)) throw new Error('Kombinasi shop_id, recipe_id, serving_size duplikat');
+    seenKeys.add(key);
+  };
+
+  registerProduct('shop-1', 10, 2, 15);
+  registerProduct('shop-1', 10, 4, 15);
+  assert.throws(() => registerProduct('shop-1', 10, 2, 10));
+  assert.throws(() => registerProduct('shop-2', 11, 2, -1));
+
+  // Double-click payment never drives stock below 0
+  const now = 1_700_000_000_000;
+  const stockMap = new Map([['prod-x', { id: 'prod-x', stock: 2, active: true }]]);
+  const res = applyIdempotentMockPayment(
+    {
+      id: 'ord-exact',
+      paymentStatus: 'unpaid',
+      expiresAtMs: now + 60_000,
+      items: [{ productId: 'prod-x', title: 'Kit Terong Balado', quantity: 2 }],
+    },
+    stockMap,
+    now,
+  );
+  assert.equal(res.updatedStocks.get('prod-x'), 0);
+  assert.throws(() =>
+    applyIdempotentMockPayment(
+      {
+        id: 'ord-over',
+        paymentStatus: 'unpaid',
+        expiresAtMs: now + 60_000,
+        items: [{ productId: 'prod-x', title: 'Kit Terong Balado', quantity: 1 }],
+      },
+      new Map([['prod-x', { id: 'prod-x', stock: 0, active: true }]]),
+      now,
+    ),
+  );
+});
+
+test('End-to-end marketplace lifecycle transitions pass all state machines', () => {
+  // 1. Shop onboarding: pending -> approved
+  assertTransition(SHOP_STATUS_TRANSITIONS, 'pending', 'approved', 'toko');
+  // 2. Order payment: unpaid -> paid
+  assertTransition(ORDER_PAYMENT_TRANSITIONS, 'unpaid', 'paid', 'pembayaran');
+  // 3. Shop order fulfillment: awaiting_payment -> paid -> confirmed -> packed -> shipped -> delivered -> completed
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'awaiting_payment', 'paid', 'pesanan toko');
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'paid', 'confirmed', 'pesanan toko');
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'confirmed', 'packed', 'pesanan toko');
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'packed', 'shipped', 'pesanan toko');
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'shipped', 'delivered', 'pesanan toko');
+  assertTransition(SHOP_ORDER_TRANSITIONS, 'delivered', 'completed', 'pesanan toko');
+  // 4. Payout: requested -> approved -> paid
+  assertTransition(PAYOUT_STATUS_TRANSITIONS, 'requested', 'approved', 'payout');
+  assertTransition(PAYOUT_STATUS_TRANSITIONS, 'approved', 'paid', 'payout');
 });

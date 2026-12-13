@@ -178,6 +178,7 @@ export async function approveChangeRequest(requestId: number) {
         description: recipe.description,
         image_url: recipe.image_url,
         region: recipe.region,
+        category: recipe.category ?? null,
         prep_time: recipe.prep_time,
         cook_time: recipe.cook_time,
         servings: recipe.servings,
@@ -195,6 +196,15 @@ export async function approveChangeRequest(requestId: number) {
         deleted_by: user.id,
         original_id: recipe.id,
       };
+
+      const { count: linkedProductsCount } = await supabase
+        .from('products')
+        .select('id', { count: 'exact', head: true })
+        .eq('recipe_id', cr.recipe_id);
+
+      if ((linkedProductsCount ?? 0) > 0) {
+        throw new Error('Resep tidak dapat dihapus karena masih digunakan oleh produk meal-kit toko.');
+      }
 
       const { error: archiveError } = await supabase.from('recipes_archive').insert([archiveData]);
       if (archiveError) throw new Error(archiveError.message);
@@ -476,6 +486,57 @@ export async function suspendShop(shopId: string, reason: string) {
     return { success: true };
   } catch (err: unknown) {
     return { error: err instanceof Error ? err.message : 'Gagal menangguhkan toko' };
+  }
+}
+
+export async function reactivateShop(shopId: string) {
+  try {
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedShopId = UuidSchema.parse(shopId);
+
+    const { data: shop, error: fetchErr } = await supabase
+      .from('shops')
+      .select('id, name, owner_id, status')
+      .eq('id', parsedShopId)
+      .single();
+
+    if (fetchErr || !shop) throw new Error('Toko tidak ditemukan');
+    assertTransition(SHOP_STATUS_TRANSITIONS, shop.status as ShopStatus, 'approved', 'toko');
+
+    const { error } = await supabase
+      .from('shops')
+      .update({
+        status: 'approved',
+        rejection_reason: null,
+        reviewed_by: user.id,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', parsedShopId);
+
+    if (error) throw new Error(error.message);
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'shop.reactivated',
+      entity: 'shops',
+      entityId: parsedShopId,
+      beforeData: { status: shop.status },
+      afterData: { status: 'approved' },
+    });
+
+    await createNotification({
+      userId: shop.owner_id,
+      title: 'Toko Diaktifkan Kembali',
+      message: `Toko "${shop.name}" telah diaktifkan kembali oleh admin.`,
+      type: 'success',
+      link: '/shop/dashboard',
+    });
+
+    revalidatePath('/admin');
+    revalidatePath('/shops');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal mengaktifkan kembali toko' };
   }
 }
 

@@ -16,21 +16,32 @@ import {
   Store,
   ShieldCheck,
   CheckCheck,
+  Menu,
+  X,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import type { Notification, UserRole } from '@/types';
 
-function SearchFormInner({ initialQuery }: { initialQuery: string }) {
+function SearchFormInner({
+  initialQuery,
+  activeTab,
+  onSubmitted,
+}: {
+  initialQuery: string;
+  activeTab: string;
+  onSubmitted?: () => void;
+}) {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState(initialQuery);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) {
-      router.push(`/?q=${encodeURIComponent(searchQuery.trim())}`);
-    } else {
-      router.push('/');
-    }
+    const params = new URLSearchParams();
+    if (activeTab === 'kit') params.set('tab', 'kit');
+    if (searchQuery.trim()) params.set('q', searchQuery.trim());
+    const qs = params.toString();
+    router.push(qs ? `/?${qs}` : '/');
+    onSubmitted?.();
   };
 
   return (
@@ -47,10 +58,11 @@ function SearchFormInner({ initialQuery }: { initialQuery: string }) {
   );
 }
 
-function SearchForm() {
+function SearchForm({ onSubmitted }: { onSubmitted?: () => void }) {
   const searchParams = useSearchParams();
   const q = searchParams.get('q') || '';
-  return <SearchFormInner key={q} initialQuery={q} />;
+  const tab = searchParams.get('tab') || '';
+  return <SearchFormInner key={`${tab}:${q}`} initialQuery={q} activeTab={tab} onSubmitted={onSubmitted} />;
 }
 
 export default function Navbar() {
@@ -67,6 +79,7 @@ export default function Navbar() {
   const [role, setRole] = useState<UserRole>('customer');
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
@@ -121,11 +134,13 @@ export default function Navbar() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event: unknown, session: { user?: { id: string; email?: string | null } } | null) => {
-      const mapped = session?.user ? { id: session.user.id, email: session.user.email } : null;
-      setUser(mapped);
-      loadUserContext(mapped);
-    });
+    } = supabase.auth.onAuthStateChange(
+      (_event: unknown, session: { user?: { id: string; email?: string | null } } | null) => {
+        const mapped = session?.user ? { id: session.user.id, email: session.user.email } : null;
+        setUser(mapped);
+        loadUserContext(mapped);
+      },
+    );
 
     const handleCartUpdated = async () => {
       const {
@@ -162,6 +177,7 @@ export default function Navbar() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    setMobileMenuOpen(false);
     router.push('/');
     router.refresh();
   };
@@ -207,181 +223,272 @@ export default function Navbar() {
   };
 
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 h-[56px] border-b border-border bg-surface/85 backdrop-blur-md px-4 md:px-6 flex items-center justify-between gap-3 transition-colors">
-      {/* Left - Logo */}
-      <Link href="/" className="flex items-center gap-2 flex-shrink-0">
-        <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white font-bold text-lg">
-          E
-        </div>
-        <span
-          className="font-semibold text-xl tracking-tight text-ink"
-          style={{ fontFamily: "'Fraunces', serif" }}
-        >
-          Enaknyo
-        </span>
-      </Link>
-
-      {/* Center - Search Box */}
-      <div className="hidden lg:block w-[420px]">
-        <Suspense fallback={<div className="w-full h-9 rounded-xl bg-surface-muted border border-border animate-pulse" />}>
-          <SearchForm />
-        </Suspense>
-      </div>
-
-      {/* Right - Navigation */}
-      <div className="flex items-center gap-2 md:gap-3">
-        {/* Role-based quick links */}
-        {user && role === 'shop_owner' && (
-          <Link
-            href="/shop/dashboard"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-bold text-ink transition-colors"
+    <>
+      <nav className="fixed top-0 left-0 right-0 z-50 h-[56px] border-b border-border bg-surface/85 backdrop-blur-md px-4 md:px-6 flex items-center justify-between gap-3 transition-colors">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            className="md:hidden p-2 text-ink-muted hover:text-primary rounded-xl hover:bg-surface-muted cursor-pointer"
+            aria-label="Menu Navigasi"
           >
-            <Store className="w-3.5 h-3.5 text-primary" />
-            <span>Dashboard Toko</span>
-          </Link>
-        )}
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
 
-        {user && role === 'admin' && (
-          <Link
-            href="/admin"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-bold text-ink transition-colors"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-            <span>Admin</span>
-          </Link>
-        )}
-
-        {/* Cart Link */}
-        {user && (
-          <Link
-            href="/cart"
-            className="relative p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all"
-            title="Keranjang Belanja"
-            aria-label="Keranjang Belanja"
-          >
-            <ShoppingCart className="w-4.5 h-4.5" />
-            {cartCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-accent text-white text-[10px] font-bold flex items-center justify-center">
-                {cartCount > 99 ? '99+' : cartCount}
-              </span>
-            )}
-          </Link>
-        )}
-
-        {/* Notification Bell */}
-        {user && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setNotifOpen((prev) => !prev)}
-              className="relative p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
-              title="Notifikasi"
-              aria-label="Notifikasi"
+          <Link href="/" className="flex items-center gap-2 flex-shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-white font-bold text-lg">
+              E
+            </div>
+            <span
+              className="font-semibold text-xl tracking-tight text-ink"
+              style={{ fontFamily: "'Fraunces', serif" }}
             >
-              <Bell className="w-4.5 h-4.5" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-[10px] font-bold flex items-center justify-center">
-                  {unreadCount > 9 ? '9+' : unreadCount}
+              Enaknyo
+            </span>
+          </Link>
+        </div>
+
+        <div className="hidden lg:block w-[420px]">
+          <Suspense fallback={<div className="w-full h-9 rounded-xl bg-surface-muted border border-border animate-pulse" />}>
+            <SearchForm />
+          </Suspense>
+        </div>
+
+        <div className="flex items-center gap-2 md:gap-3">
+          {user && role === 'shop_owner' && (
+            <Link
+              href="/shop/dashboard"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-bold text-ink transition-colors"
+            >
+              <Store className="w-3.5 h-3.5 text-primary" />
+              <span>Dashboard Toko</span>
+            </Link>
+          )}
+
+          {user && role === 'admin' && (
+            <Link
+              href="/admin"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-border bg-surface-muted hover:border-primary text-xs font-bold text-ink transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+              <span>Admin</span>
+            </Link>
+          )}
+
+          {user && (
+            <Link
+              href="/cart"
+              className="relative p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all"
+              title="Keranjang Belanja"
+              aria-label="Keranjang Belanja"
+            >
+              <ShoppingCart className="w-4.5 h-4.5" />
+              {cartCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-accent text-white text-[10px] font-bold flex items-center justify-center">
+                  {cartCount > 99 ? '99+' : cartCount}
                 </span>
               )}
-            </button>
+            </Link>
+          )}
 
-            {notifOpen && (
-              <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl border border-border bg-surface shadow-xl p-3 flex flex-col gap-2 z-50">
-                <div className="flex items-center justify-between pb-2 border-b border-border">
-                  <span className="text-xs font-bold text-ink">Notifikasi ({unreadCount})</span>
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMarkAllRead}
-                      className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <CheckCheck className="w-3 h-3" />
-                      Tandai dibaca
-                    </button>
+          {user && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                className="relative p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
+                title="Notifikasi"
+                aria-label="Notifikasi"
+              >
+                <Bell className="w-4.5 h-4.5" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-primary text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl border border-border bg-surface shadow-xl p-3 flex flex-col gap-2 z-50">
+                  <div className="flex items-center justify-between pb-2 border-b border-border">
+                    <span className="text-xs font-bold text-ink">Notifikasi ({unreadCount})</span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCheck className="w-3 h-3" />
+                        Tandai dibaca
+                      </button>
+                    )}
+                  </div>
+
+                  {notifications.length === 0 ? (
+                    <p className="text-xs text-ink-muted py-4 text-center">Belum ada notifikasi.</p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {notifications.map((notif) => (
+                        <button
+                          key={notif.id}
+                          type="button"
+                          onClick={() => handleMarkAsRead(notif)}
+                          className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                            notif.is_read
+                              ? 'bg-surface border-transparent hover:bg-surface-muted'
+                              : 'bg-primary/5 border-primary/20 hover:bg-primary/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-ink">{notif.title}</span>
+                            {!notif.is_read && <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0" />}
+                          </div>
+                          <p className="text-[11px] text-ink-muted mt-0.5 leading-snug">{notif.message}</p>
+                          <span className="text-[10px] text-ink-muted/70 mt-1 block">
+                            {new Date(notif.created_at).toLocaleDateString('id-ID')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
+              )}
+            </div>
+          )}
 
-                {notifications.length === 0 ? (
-                  <p className="text-xs text-ink-muted py-4 text-center">Belum ada notifikasi.</p>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {notifications.map((notif) => (
-                      <button
-                        key={notif.id}
-                        type="button"
-                        onClick={() => handleMarkAsRead(notif)}
-                        className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
-                          notif.is_read
-                            ? 'bg-surface border-transparent hover:bg-surface-muted'
-                            : 'bg-primary/5 border-primary/20 hover:bg-primary/10'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-ink">{notif.title}</span>
-                          {!notif.is_read && <span className="w-2 h-2 rounded-full bg-primary flex-shrink-0" />}
-                        </div>
-                        <p className="text-[11px] text-ink-muted mt-0.5 leading-snug">{notif.message}</p>
-                        <span className="text-[10px] text-ink-muted/70 mt-1 block">
-                          {new Date(notif.created_at).toLocaleDateString('id-ID')}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+          <button
+            onClick={cycleTheme}
+            className="p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
+            title={mounted ? getThemeTitle() : 'Ubah Tema'}
+            aria-label="Toggle Theme"
+          >
+            {renderThemeIcon()}
+          </button>
+
+          {user ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-ink-muted hidden xl:inline">
+                {user.email?.split('@')[0]}
+              </span>
+              <button
+                onClick={handleLogout}
+                className="p-2 text-ink-muted hover:text-accent hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
+                title="Keluar"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs md:text-sm">
+              <Link href="/login" className="text-ink-muted hover:text-primary font-medium transition-colors px-2">
+                Masuk
+              </Link>
+              <Link
+                href="/register"
+                className="px-3 py-1.5 rounded-xl border border-border text-ink hover:border-primary hover:text-primary font-medium transition-all"
+              >
+                Daftar
+              </Link>
+            </div>
+          )}
+
+          <Link
+            href="/write"
+            className="flex items-center gap-1.5 px-3 md:px-4 h-9 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs md:text-sm font-semibold transition-all active:scale-[0.98]"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Tulis Resep</span>
+          </Link>
+        </div>
+      </nav>
+
+      {/* Responsive Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-x-0 top-[56px] z-40 md:hidden bg-surface border-b border-border shadow-xl p-4 flex flex-col gap-3">
+          <Suspense fallback={null}>
+            <SearchForm onSubmitted={() => setMobileMenuOpen(false)} />
+          </Suspense>
+
+          <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+            <Link
+              href="/"
+              onClick={() => setMobileMenuOpen(false)}
+              className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+            >
+              Menu Utama
+            </Link>
+            <Link
+              href="/shops"
+              onClick={() => setMobileMenuOpen(false)}
+              className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+            >
+              Jelajahi Toko
+            </Link>
+
+            {user && (
+              <>
+                <Link
+                  href="/cart"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+                >
+                  Keranjang ({cartCount})
+                </Link>
+                <Link
+                  href="/orders"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+                >
+                  Pesanan Saya
+                </Link>
+                <Link
+                  href="/my-recipes"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+                >
+                  Resep Saya
+                </Link>
+                {role === 'customer' && (
+                  <Link
+                    href="/shop/register"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary"
+                  >
+                    Buka Toko
+                  </Link>
                 )}
-              </div>
+                {role === 'shop_owner' && (
+                  <Link
+                    href="/shop/dashboard"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary"
+                  >
+                    Dashboard Toko
+                  </Link>
+                )}
+                {role === 'admin' && (
+                  <>
+                    <Link
+                      href="/admin"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="p-2.5 rounded-xl bg-primary/10 border border-primary/30 text-primary"
+                    >
+                      Panel Admin
+                    </Link>
+                    <Link
+                      href="/admin/analytics"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="p-2.5 rounded-xl bg-surface-muted border border-border text-ink"
+                    >
+                      Analitik Admin
+                    </Link>
+                  </>
+                )}
+              </>
             )}
           </div>
-        )}
-
-        {/* Theme Toggle */}
-        <button
-          onClick={cycleTheme}
-          className="p-2 text-ink-muted hover:text-primary hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
-          title={mounted ? getThemeTitle() : 'Ubah Tema'}
-          aria-label="Toggle Theme"
-        >
-          {renderThemeIcon()}
-        </button>
-
-        {user ? (
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-ink-muted hidden xl:inline">
-              {user.email?.split('@')[0]}
-            </span>
-            <button
-              onClick={handleLogout}
-              className="p-2 text-ink-muted hover:text-accent hover:bg-surface-muted rounded-xl transition-all cursor-pointer"
-              title="Keluar"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 text-xs md:text-sm">
-            <Link
-              href="/login"
-              className="text-ink-muted hover:text-primary font-medium transition-colors px-2"
-            >
-              Masuk
-            </Link>
-            <Link
-              href="/register"
-              className="px-3 py-1.5 rounded-xl border border-border text-ink hover:border-primary hover:text-primary font-medium transition-all"
-            >
-              Daftar
-            </Link>
-          </div>
-        )}
-
-        <Link
-          href="/write"
-          className="flex items-center gap-1.5 px-3 md:px-4 h-9 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs md:text-sm font-semibold transition-all active:scale-[0.98]"
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">Tulis Resep</span>
-        </Link>
-      </div>
-    </nav>
+        </div>
+      )}
+    </>
   );
 }

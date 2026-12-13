@@ -9,6 +9,7 @@ import {
   approveShop,
   rejectShop,
   suspendShop,
+  reactivateShop,
   getShopDocumentSignedUrl,
 } from './actions';
 import {
@@ -274,6 +275,23 @@ export default function AdminDashboardClient({
       setSuspendShopId(null);
       setSuspendReason('');
       setActionSuccess('Toko berhasil ditangguhkan.');
+    }
+    setPendingActionId(null);
+  };
+
+  const handleReactivateShop = async (shop: Shop) => {
+    if (pendingActionId) return;
+    setPendingActionId(`shop-reactivate-${shop.id}`);
+    clearFeedback();
+    const res = await reactivateShop(shop.id);
+    if (res.error) setActionError(res.error);
+    else {
+      setActiveShops((prev) =>
+        prev.map((s) =>
+          s.id === shop.id ? { ...s, status: 'approved', rejection_reason: null } : s,
+        ),
+      );
+      setActionSuccess(`Toko "${shop.name}" diaktifkan kembali.`);
     }
     setPendingActionId(null);
   };
@@ -605,6 +623,17 @@ export default function AdminDashboardClient({
                         >
                           <ShieldAlert className="w-3.5 h-3.5" />
                           <span>Tangguhkan</span>
+                        </button>
+                      )}
+                      {shop.status === 'suspended' && (
+                        <button
+                          type="button"
+                          disabled={!!pendingActionId}
+                          onClick={() => handleReactivateShop(shop)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-primary/40 hover:bg-primary/10 text-[11px] font-bold text-primary cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Aktifkan Kembali</span>
                         </button>
                       )}
                     </div>

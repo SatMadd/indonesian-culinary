@@ -178,3 +178,57 @@ export async function submitRecipeEditAction(
     return { error: err instanceof Error ? err.message : 'Gagal mengirim usulan perubahan.' };
   }
 }
+
+export async function submitRecipeDeleteRequestAction(recipeId: number) {
+  try {
+    const { supabase, user } = await requireUser();
+    const id = z.number().int().positive('ID resep tidak valid').parse(recipeId);
+
+    const { data: owned } = await supabase
+      .from('recipes_db')
+      .select('id, title, user_id')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!owned || owned.user_id !== user.id) {
+      return { error: 'Anda bukan pemilik resep ini.' };
+    }
+
+    const { data: existingPending } = await supabase
+      .from('recipe_change_requests')
+      .select('id')
+      .eq('recipe_id', id)
+      .eq('status', 'pending')
+      .maybeSingle();
+
+    if (existingPending) {
+      return { error: 'Masih ada usulan perubahan/penghapusan yang menunggu peninjauan admin.' };
+    }
+
+    const { error } = await supabase.from('recipe_change_requests').insert([
+      {
+        recipe_id: id,
+        requested_by: user.id,
+        type: 'delete',
+        proposed_data: null,
+        status: 'pending',
+      },
+    ]);
+
+    if (error) return { error: error.message };
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'recipe.delete_requested',
+      entity: 'recipes_db',
+      entityId: id,
+      afterData: { title: owned.title },
+    });
+
+    revalidatePath('/admin');
+    revalidatePath('/my-recipes');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal mengirim usulan penghapusan.' };
+  }
+}

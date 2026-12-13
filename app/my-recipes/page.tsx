@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
 import Navbar from '@/components/Navbar';
 import Sidebar from '@/components/Sidebar';
+import { submitRecipeDeleteRequestAction } from '@/app/write/actions';
 import { Edit, Trash2, AlertCircle, ChefHat } from 'lucide-react';
 
 import type { Recipe } from '@/types';
@@ -63,24 +64,15 @@ export default function MyRecipesPage() {
   }, [supabase, router]);
 
   const handleDelete = async (recipe: Recipe) => {
-    if (!user) return;
+    if (!user || !recipe.id) return;
     if (!confirm(`Apakah Anda yakin ingin mengajukan penghapusan resep "${recipe.title}"?`)) return;
 
-    const { error } = await supabase
-      .from('recipe_change_requests')
-      .insert([{
-        recipe_id: recipe.id,
-        requested_by: user.id,
-        type: 'delete',
-        proposed_data: null,
-        status: 'pending'
-      }]);
+    const res = await submitRecipeDeleteRequestAction(Number(recipe.id));
 
-    if (error) {
-      alert('Gagal mengirim usulan penghapusan: ' + error.message);
+    if (res.error) {
+      alert('Gagal mengirim usulan penghapusan: ' + res.error);
     } else {
       alert('Usulan penghapusan berhasil dikirim.');
-      // Refresh change requests
       const { data: crs } = await supabase
         .from('recipe_change_requests')
         .select('*')

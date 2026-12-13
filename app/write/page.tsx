@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, Suspense } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/utils/supabase/client';
@@ -435,10 +436,12 @@ function WriteRecipeForm() {
                               imageUrl === img.url ? 'border-primary ring-2 ring-primary/20' : 'border-transparent opacity-80'
                             }`}
                           >
-                            <img
+                            <Image
                               src={img.url}
                               alt={img.name}
-                              className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              fill
+                              sizes="120px"
+                              className="object-cover group-hover:scale-105 transition-transform"
                             />
                             <div className="absolute inset-0 bg-black/40" />
                             <span className="relative z-10">{img.name}</span>
