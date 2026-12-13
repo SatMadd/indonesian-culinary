@@ -17,7 +17,12 @@ function escapeIlike(value: string): string {
   return value.replace(/[%_\\,]/g, (m) => `\\${m}`);
 }
 
-function applyHomepageFilters<T extends { or: Function; ilike: Function }>(
+interface FilterableQuery<T> {
+  or: (filters: string) => T;
+  ilike: (column: string, pattern: string) => T;
+}
+
+function applyHomepageFilters<T extends FilterableQuery<T>>(
   query: T,
   filters: HomepageFilters,
 ): T {

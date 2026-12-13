@@ -26,11 +26,11 @@ const buildSafeClient = {
   from: () => ({
     select: () => ({
       order: () => Promise.resolve({ data: [], error: null }),
-      then: (cb: any) => cb({ data: [], error: null }),
+      then: (cb: (res: { data: unknown[]; error: null }) => unknown) => cb({ data: [], error: null }),
     }),
     insert: () => ({ select: () => Promise.resolve({ data: null, error: null }) }),
   }),
-} as any;
+} as unknown as ReturnType<typeof createBrowserClient>;
 
 export const createClient = () => {
   if (!supabaseUrl || !supabaseAnonKey) {

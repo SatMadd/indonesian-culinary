@@ -1,38 +1,35 @@
-import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { createClient } from '@/utils/supabase/server';
+import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Sidebar from '@/components/Sidebar';
-import AdminDashboardClient from './AdminDashboardClient';
+import { getAuthContext } from '@/lib/auth/guards';
+import { createAdminClient } from '@/utils/supabase/admin';
+import AdminDashboardClient, {
+  type AdminOrderSummary,
+  type AdminUserRecord,
+} from './AdminDashboardClient';
+import type { AuditLog, PayoutRequest, Recipe, Shop } from '@/types';
+import { BarChart3 } from 'lucide-react';
 
 export default async function AdminPage() {
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
+  const { supabase, user, profile } = await getAuthContext();
 
-  // 1. Verify Authentication
-  const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
-    redirect('/login');
+    redirect('/login?next=/admin');
   }
-
-  // 2. Verify Authorization (Role === 'admin')
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .maybeSingle();
 
   if (profile?.role !== 'admin') {
     redirect('/');
   }
 
-  // 3. Query Pending New Recipes (status = 'pending' and not in pending change requests)
-  // Fetch pending change requests first to extract recipe_ids to exclude
+  const adminClient = createAdminClient();
+  const db = adminClient ?? supabase;
+
   const { data: pendingCRs } = await supabase
     .from('recipe_change_requests')
     .select('recipe_id')
     .eq('status', 'pending');
-  const excludedIds = (pendingCRs ?? []).map((cr: any) => Number(cr.recipe_id));
+  const excludedIds = (pendingCRs ?? []).map((cr: { recipe_id: number }) => Number(cr.recipe_id));
 
   let recipeQuery = supabase
     .from('recipes_db')
@@ -44,14 +41,84 @@ export default async function AdminPage() {
     recipeQuery = recipeQuery.not('id', 'in', `(${excludedIds.join(',')})`);
   }
 
-  const { data: pendingRecipes } = await recipeQuery;
+  const [
+    { data: pendingRecipes },
+    { data: pendingRequests },
+    { data: pendingShops },
+    { data: activeShops },
+    { data: allOrders },
+    { data: payouts },
+    { data: defaultCommSetting },
+    { data: profilesData },
+    { data: auditLogs },
+  ] = await Promise.all([
+    recipeQuery,
+    supabase
+      .from('recipe_change_requests')
+      .select('*, recipes_db(*)')
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('shops')
+      .select('*, shop_documents(*)')
+      .eq('status', 'pending')
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('shops')
+      .select('*, shop_documents(*)')
+      .in('status', ['approved', 'suspended'])
+      .order('created_at', { ascending: false })
+      .limit(100),
+    db
+      .from('orders')
+      .select('*, shop_orders(*, shops(name, slug), order_items(*))')
+      .order('created_at', { ascending: false })
+      .limit(50),
+    db
+      .from('payouts')
+      .select('*, shops(name, slug)')
+      .order('created_at', { ascending: false })
+      .limit(50),
+    supabase
+      .from('platform_settings')
+      .select('value')
+      .eq('key', 'default_commission_rate')
+      .maybeSingle(),
+    db.from('profiles').select('*').order('created_at', { ascending: false }).limit(100),
+    db.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(100),
+  ]);
 
-  // 4. Query Pending Change Requests joined with original recipe info
-  const { data: pendingRequests } = await supabase
-    .from('recipe_change_requests')
-    .select('*, recipes_db(*)')
-    .eq('status', 'pending')
-    .order('created_at', { ascending: false });
+  // Merge emails from Auth Admin API if available
+  const emailById = new Map<string, string>();
+  if (adminClient) {
+    try {
+      const { data: authList } = await adminClient.auth.admin.listUsers({ perPage: 100 });
+      for (const u of authList?.users ?? []) {
+        if (u.email) emailById.set(u.id, u.email);
+      }
+    } catch {
+      // Ignore in offline/mocked environments
+    }
+  }
+
+  const users: AdminUserRecord[] = ((profilesData ?? []) as Array<{
+    id: string;
+    display_name?: string | null;
+    role: string;
+    is_suspended?: boolean;
+    suspended_reason?: string | null;
+    created_at?: string;
+  }>).map((p) => ({
+    id: p.id,
+    email: emailById.get(p.id) || null,
+    display_name: p.display_name || null,
+    role: (p.role as 'customer' | 'shop_owner' | 'admin') || 'customer',
+    is_suspended: Boolean(p.is_suspended),
+    suspended_reason: p.suspended_reason || null,
+    created_at: p.created_at || '',
+  }));
+
+  const defaultRate = Number((defaultCommSetting?.value as { rate?: number } | null)?.rate ?? 5);
 
   return (
     <div className="min-h-screen bg-bg font-sans flex flex-col transition-colors">
@@ -61,9 +128,25 @@ export default async function AdminPage() {
         <Sidebar />
 
         <main className="flex-1 min-w-0 md:pl-[175px] px-6 md:px-8 bg-bg">
+          <div className="w-full max-w-5xl mx-auto pt-6 flex justify-end">
+            <Link
+              href="/admin/analytics"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-border bg-surface hover:border-primary text-xs font-bold text-ink transition-colors"
+            >
+              <BarChart3 className="w-4 h-4 text-primary" />
+              <span>Buka Analitik Platform</span>
+            </Link>
+          </div>
           <AdminDashboardClient
-            pendingRecipes={pendingRecipes ?? []}
+            pendingRecipes={(pendingRecipes as Recipe[]) ?? []}
             pendingRequests={pendingRequests ?? []}
+            pendingShops={(pendingShops as Shop[]) ?? []}
+            activeShops={(activeShops as Shop[]) ?? []}
+            allOrders={(allOrders as unknown as AdminOrderSummary[]) ?? []}
+            payouts={(payouts as PayoutRequest[]) ?? []}
+            defaultCommissionRate={defaultRate}
+            users={users}
+            auditLogs={(auditLogs as AuditLog[]) ?? []}
           />
         </main>
       </div>

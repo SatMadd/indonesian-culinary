@@ -8,11 +8,20 @@ import Navbar from '@/components/Navbar';
 import Sidebar from '@/components/Sidebar';
 import { Edit, Trash2, AlertCircle, ChefHat } from 'lucide-react';
 
+import type { Recipe } from '@/types';
+
+interface ChangeReq {
+  id: number;
+  recipe_id: number;
+  type: string;
+  status: string;
+}
+
 export default function MyRecipesPage() {
   const router = useRouter();
-  const [user, setUser] = useState<any>(null);
-  const [recipes, setRecipes] = useState<any[]>([]);
-  const [changeRequests, setChangeRequests] = useState<any[]>([]);
+  const [user, setUser] = useState<{ id: string } | null>(null);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [changeRequests, setChangeRequests] = useState<ChangeReq[]>([]);
   const [loading, setLoading] = useState(true);
   const supabase = createClient();
 
@@ -53,7 +62,8 @@ export default function MyRecipesPage() {
     checkUserAndFetch();
   }, [supabase, router]);
 
-  const handleDelete = async (recipe: any) => {
+  const handleDelete = async (recipe: Recipe) => {
+    if (!user) return;
     if (!confirm(`Apakah Anda yakin ingin mengajukan penghapusan resep "${recipe.title}"?`)) return;
 
     const { error } = await supabase
@@ -136,7 +146,7 @@ export default function MyRecipesPage() {
             ) : (
               <div className="flex flex-col gap-4">
                 {recipes.map((recipe) => {
-                  const pendingRequest = getPendingChangeRequest(recipe.id);
+                  const pendingRequest = getPendingChangeRequest(Number(recipe.id));
                   return (
                     <div
                       key={recipe.id}

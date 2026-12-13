@@ -1,53 +1,97 @@
 'use server';
 
-import { cookies } from 'next/headers';
-import { createClient } from '@/utils/supabase/server';
+import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
+import { requireRole } from '@/lib/auth/guards';
+import { createAdminClient } from '@/utils/supabase/admin';
+import { writeAuditLog } from '@/lib/audit';
+import { createNotification } from '@/lib/notifications';
+import {
+  assertTransition,
+  RECIPE_STATUS_TRANSITIONS,
+  SHOP_STATUS_TRANSITIONS,
+  type RecipeStatus,
+  type ShopStatus,
+} from '@/lib/state-machines';
 
-async function getAdminUser() {
-  const cookieStore = await cookies();
-  const supabase = createClient(cookieStore);
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('Unauthenticated');
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role')
-    .eq('id', user.id)
-    .maybeSingle();
-
-  if (profile?.role !== 'admin') {
-    throw new Error('Unauthorized');
-  }
-
-  return { user, supabase };
-}
+const IdSchema = z.number().int().positive('ID tidak valid');
+const UuidSchema = z.string().uuid('ID toko tidak valid');
+const RejectReasonSchema = z.string().trim().min(3, 'Alasan penolakan minimal 3 karakter').max(500);
 
 export async function approveRecipe(recipeId: number) {
   try {
-    const { user, supabase } = await getAdminUser();
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedId = IdSchema.parse(recipeId);
 
+    const { data: current, error: fetchErr } = await supabase
+      .from('recipes_db')
+      .select('id, title, status, user_id, slug')
+      .eq('id', parsedId)
+      .single();
+
+    if (fetchErr || !current) {
+      throw new Error('Resep tidak ditemukan');
+    }
+
+    assertTransition(RECIPE_STATUS_TRANSITIONS, current.status as RecipeStatus, 'approved', 'resep');
+
+    const now = new Date().toISOString();
     const { error } = await supabase
       .from('recipes_db')
       .update({
         status: 'approved',
         reviewed_by: user.id,
-        reviewed_at: new Date().toISOString(),
+        reviewed_at: now,
+        rejection_reason: null,
       })
-      .eq('id', recipeId);
+      .eq('id', parsedId);
 
     if (error) throw new Error(error.message);
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'recipe.approved',
+      entity: 'recipes_db',
+      entityId: parsedId,
+      beforeData: { status: current.status },
+      afterData: { status: 'approved' },
+    });
+
+    if (current.user_id) {
+      await createNotification({
+        userId: current.user_id,
+        title: 'Resep Disetujui',
+        message: `Resep "${current.title}" telah disetujui dan dipublikasikan.`,
+        type: 'success',
+        link: `/recipes/${current.slug}`,
+      });
+    }
+
     revalidatePath('/admin');
+    revalidatePath('/');
     return { success: true };
-  } catch (err: any) {
-    return { error: err.message };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menyetujui resep' };
   }
 }
 
 export async function rejectRecipe(recipeId: number, reason: string) {
   try {
-    if (!reason.trim()) throw new Error('Alasan penolakan harus diisi');
-    const { user, supabase } = await getAdminUser();
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedId = IdSchema.parse(recipeId);
+    const parsedReason = RejectReasonSchema.parse(reason);
+
+    const { data: current, error: fetchErr } = await supabase
+      .from('recipes_db')
+      .select('id, title, status, user_id')
+      .eq('id', parsedId)
+      .single();
+
+    if (fetchErr || !current) {
+      throw new Error('Resep tidak ditemukan');
+    }
+
+    assertTransition(RECIPE_STATUS_TRANSITIONS, current.status as RecipeStatus, 'rejected', 'resep');
 
     const { error } = await supabase
       .from('recipes_db')
@@ -55,37 +99,60 @@ export async function rejectRecipe(recipeId: number, reason: string) {
         status: 'rejected',
         reviewed_by: user.id,
         reviewed_at: new Date().toISOString(),
-        rejection_reason: reason.trim(),
+        rejection_reason: parsedReason,
       })
-      .eq('id', recipeId);
+      .eq('id', parsedId);
 
     if (error) throw new Error(error.message);
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'recipe.rejected',
+      entity: 'recipes_db',
+      entityId: parsedId,
+      beforeData: { status: current.status },
+      afterData: { status: 'rejected', rejection_reason: parsedReason },
+    });
+
+    if (current.user_id) {
+      await createNotification({
+        userId: current.user_id,
+        title: 'Resep Ditolak',
+        message: `Resep "${current.title}" ditolak: ${parsedReason}`,
+        type: 'warning',
+        link: '/my-recipes',
+      });
+    }
+
     revalidatePath('/admin');
     return { success: true };
-  } catch (err: any) {
-    return { error: err.message };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menolak resep' };
   }
 }
 
 export async function approveChangeRequest(requestId: number) {
   try {
-    const { user, supabase } = await getAdminUser();
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedId = IdSchema.parse(requestId);
 
-    // 1. Fetch the change request details
     const { data: cr, error: fetchError } = await supabase
       .from('recipe_change_requests')
       .select('*')
-      .eq('id', requestId)
+      .eq('id', parsedId)
       .single();
 
     if (fetchError || !cr) {
-      throw new Error(fetchError?.message || 'Change request not found');
+      throw new Error(fetchError?.message || 'Usulan perubahan tidak ditemukan');
+    }
+
+    if (cr.status !== 'pending') {
+      throw new Error(`Usulan sudah berstatus "${cr.status}"`);
     }
 
     const now = new Date().toISOString();
 
     if (cr.type === 'edit') {
-      // Apply proposed_data to recipes_db
       const { error: updateRecipeError } = await supabase
         .from('recipes_db')
         .update(cr.proposed_data)
@@ -93,7 +160,6 @@ export async function approveChangeRequest(requestId: number) {
 
       if (updateRecipeError) throw new Error(updateRecipeError.message);
     } else if (cr.type === 'delete') {
-      // Fetch the current recipe details
       const { data: recipe, error: recipeError } = await supabase
         .from('recipes_db')
         .select('*')
@@ -101,10 +167,9 @@ export async function approveChangeRequest(requestId: number) {
         .single();
 
       if (recipeError || !recipe) {
-        throw new Error(recipeError?.message || 'Recipe not found');
+        throw new Error(recipeError?.message || 'Resep tidak ditemukan');
       }
 
-      // Copy to recipes_archive
       const archiveData = {
         id: recipe.id,
         created_at: recipe.created_at,
@@ -131,22 +196,13 @@ export async function approveChangeRequest(requestId: number) {
         original_id: recipe.id,
       };
 
-      const { error: archiveError } = await supabase
-        .from('recipes_archive')
-        .insert([archiveData]);
-
+      const { error: archiveError } = await supabase.from('recipes_archive').insert([archiveData]);
       if (archiveError) throw new Error(archiveError.message);
 
-      // Delete from recipes_db
-      const { error: deleteError } = await supabase
-        .from('recipes_db')
-        .delete()
-        .eq('id', cr.recipe_id);
-
+      const { error: deleteError } = await supabase.from('recipes_db').delete().eq('id', cr.recipe_id);
       if (deleteError) throw new Error(deleteError.message);
     }
 
-    // Mark change request approved
     const { error: updateCrError } = await supabase
       .from('recipe_change_requests')
       .update({
@@ -154,21 +210,51 @@ export async function approveChangeRequest(requestId: number) {
         reviewed_by: user.id,
         reviewed_at: now,
       })
-      .eq('id', requestId);
+      .eq('id', parsedId);
 
     if (updateCrError) throw new Error(updateCrError.message);
 
+    await writeAuditLog({
+      actorId: user.id,
+      action: `recipe_change_request.${cr.type}_approved`,
+      entity: 'recipe_change_requests',
+      entityId: parsedId,
+      beforeData: { status: cr.status },
+      afterData: { status: 'approved', recipe_id: cr.recipe_id },
+    });
+
+    if (cr.requested_by) {
+      await createNotification({
+        userId: cr.requested_by,
+        title: 'Usulan Perubahan Disetujui',
+        message: `Usulan ${cr.type === 'edit' ? 'edit' : 'penghapusan'} resep Anda telah disetujui.`,
+        type: 'success',
+        link: '/my-recipes',
+      });
+    }
+
     revalidatePath('/admin');
+    revalidatePath('/');
     return { success: true };
-  } catch (err: any) {
-    return { error: err.message };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menyetujui usulan' };
   }
 }
 
 export async function rejectChangeRequest(requestId: number, reason: string) {
   try {
-    if (!reason.trim()) throw new Error('Alasan penolakan harus diisi');
-    const { user, supabase } = await getAdminUser();
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedId = IdSchema.parse(requestId);
+    const parsedReason = RejectReasonSchema.parse(reason);
+
+    const { data: cr, error: fetchErr } = await supabase
+      .from('recipe_change_requests')
+      .select('id, status, requested_by, type')
+      .eq('id', parsedId)
+      .single();
+
+    if (fetchErr || !cr) throw new Error('Usulan perubahan tidak ditemukan');
+    if (cr.status !== 'pending') throw new Error(`Usulan sudah berstatus "${cr.status}"`);
 
     const { error } = await supabase
       .from('recipe_change_requests')
@@ -176,14 +262,242 @@ export async function rejectChangeRequest(requestId: number, reason: string) {
         status: 'rejected',
         reviewed_by: user.id,
         reviewed_at: new Date().toISOString(),
-        rejection_reason: reason.trim(),
+        rejection_reason: parsedReason,
       })
-      .eq('id', requestId);
+      .eq('id', parsedId);
 
     if (error) throw new Error(error.message);
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'recipe_change_request.rejected',
+      entity: 'recipe_change_requests',
+      entityId: parsedId,
+      beforeData: { status: cr.status },
+      afterData: { status: 'rejected', rejection_reason: parsedReason },
+    });
+
+    if (cr.requested_by) {
+      await createNotification({
+        userId: cr.requested_by,
+        title: 'Usulan Perubahan Ditolak',
+        message: `Usulan ${cr.type === 'edit' ? 'edit' : 'penghapusan'} resep ditolak: ${parsedReason}`,
+        type: 'warning',
+        link: '/my-recipes',
+      });
+    }
+
     revalidatePath('/admin');
     return { success: true };
-  } catch (err: any) {
-    return { error: err.message };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menolak usulan' };
+  }
+}
+
+export async function approveShop(shopId: string) {
+  try {
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedShopId = UuidSchema.parse(shopId);
+
+    const { data: shop, error: fetchErr } = await supabase
+      .from('shops')
+      .select('id, name, owner_id, status, slug')
+      .eq('id', parsedShopId)
+      .single();
+
+    if (fetchErr || !shop) throw new Error('Toko tidak ditemukan');
+
+    assertTransition(SHOP_STATUS_TRANSITIONS, shop.status as ShopStatus, 'approved', 'toko');
+
+    const now = new Date().toISOString();
+    const { error: updateErr } = await supabase
+      .from('shops')
+      .update({
+        status: 'approved',
+        reviewed_by: user.id,
+        reviewed_at: now,
+        rejection_reason: null,
+      })
+      .eq('id', parsedShopId);
+
+    if (updateErr) throw new Error(updateErr.message);
+
+    // Approve pending shop documents
+    await supabase
+      .from('shop_documents')
+      .update({ status: 'approved' })
+      .eq('shop_id', parsedShopId)
+      .eq('status', 'pending');
+
+    // Upgrade owner's profile role to shop_owner (preserve admin if already admin)
+    const admin = createAdminClient();
+    const roleClient = admin ?? supabase;
+    const { data: ownerProfile } = await roleClient
+      .from('profiles')
+      .select('role')
+      .eq('id', shop.owner_id)
+      .maybeSingle();
+
+    if (!ownerProfile || ownerProfile.role !== 'admin') {
+      await roleClient
+        .from('profiles')
+        .upsert({ id: shop.owner_id, role: 'shop_owner' }, { onConflict: 'id' });
+    }
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'shop.approved',
+      entity: 'shops',
+      entityId: parsedShopId,
+      beforeData: { status: shop.status },
+      afterData: { status: 'approved', owner_role: ownerProfile?.role === 'admin' ? 'admin' : 'shop_owner' },
+    });
+
+    await createNotification({
+      userId: shop.owner_id,
+      title: 'Toko Disetujui!',
+      message: `Selamat! Toko "${shop.name}" telah diverifikasi. Anda kini dapat mengakses Dashboard Toko dan mulai menjual meal-kit.`,
+      type: 'success',
+      link: '/shop/dashboard',
+    });
+
+    revalidatePath('/admin');
+    revalidatePath('/shops');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menyetujui toko' };
+  }
+}
+
+export async function rejectShop(shopId: string, reason: string) {
+  try {
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedShopId = UuidSchema.parse(shopId);
+    const parsedReason = RejectReasonSchema.parse(reason);
+
+    const { data: shop, error: fetchErr } = await supabase
+      .from('shops')
+      .select('id, name, owner_id, status')
+      .eq('id', parsedShopId)
+      .single();
+
+    if (fetchErr || !shop) throw new Error('Toko tidak ditemukan');
+
+    assertTransition(SHOP_STATUS_TRANSITIONS, shop.status as ShopStatus, 'rejected', 'toko');
+
+    const { error: updateErr } = await supabase
+      .from('shops')
+      .update({
+        status: 'rejected',
+        reviewed_by: user.id,
+        reviewed_at: new Date().toISOString(),
+        rejection_reason: parsedReason,
+      })
+      .eq('id', parsedShopId);
+
+    if (updateErr) throw new Error(updateErr.message);
+
+    await supabase
+      .from('shop_documents')
+      .update({ status: 'rejected' })
+      .eq('shop_id', parsedShopId)
+      .eq('status', 'pending');
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'shop.rejected',
+      entity: 'shops',
+      entityId: parsedShopId,
+      beforeData: { status: shop.status },
+      afterData: { status: 'rejected', rejection_reason: parsedReason },
+    });
+
+    await createNotification({
+      userId: shop.owner_id,
+      title: 'Pengajuan Toko Ditolak',
+      message: `Pengajuan toko "${shop.name}" ditolak: ${parsedReason}`,
+      type: 'error',
+      link: '/shop/register',
+    });
+
+    revalidatePath('/admin');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menolak toko' };
+  }
+}
+
+export async function suspendShop(shopId: string, reason: string) {
+  try {
+    const { user, supabase } = await requireRole(['admin']);
+    const parsedShopId = UuidSchema.parse(shopId);
+    const parsedReason = RejectReasonSchema.parse(reason);
+
+    const { data: shop, error: fetchErr } = await supabase
+      .from('shops')
+      .select('id, name, owner_id, status')
+      .eq('id', parsedShopId)
+      .single();
+
+    if (fetchErr || !shop) throw new Error('Toko tidak ditemukan');
+    assertTransition(SHOP_STATUS_TRANSITIONS, shop.status as ShopStatus, 'suspended', 'toko');
+
+    const { error } = await supabase
+      .from('shops')
+      .update({
+        status: 'suspended',
+        rejection_reason: parsedReason,
+        reviewed_by: user.id,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', parsedShopId);
+
+    if (error) throw new Error(error.message);
+
+    await writeAuditLog({
+      actorId: user.id,
+      action: 'shop.suspended',
+      entity: 'shops',
+      entityId: parsedShopId,
+      beforeData: { status: shop.status },
+      afterData: { status: 'suspended', rejection_reason: parsedReason },
+    });
+
+    await createNotification({
+      userId: shop.owner_id,
+      title: 'Toko Ditangguhkan',
+      message: `Toko "${shop.name}" ditangguhkan sementara: ${parsedReason}`,
+      type: 'warning',
+      link: '/shop/register',
+    });
+
+    revalidatePath('/admin');
+    revalidatePath('/shops');
+    return { success: true };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal menangguhkan toko' };
+  }
+}
+
+export async function getShopDocumentSignedUrl(filePath: string) {
+  try {
+    await requireRole(['admin']);
+    if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+      return { url: filePath };
+    }
+    const admin = createAdminClient();
+    if (!admin) {
+      return { error: 'SUPABASE_SERVICE_ROLE_KEY tidak tersedia.' };
+    }
+    const { data, error } = await admin.storage
+      .from('shop-documents')
+      .createSignedUrl(filePath, 300);
+
+    if (error || !data) {
+      return { error: error?.message || 'Gagal membuka dokumen' };
+    }
+    return { url: data.signedUrl };
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Gagal membuka dokumen' };
   }
 }

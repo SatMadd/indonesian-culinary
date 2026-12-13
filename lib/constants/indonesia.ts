@@ -1,0 +1,106 @@
+export const INDONESIAN_PROVINCES = [
+  'Aceh',
+  'Sumatera Utara',
+  'Sumatera Barat',
+  'Riau',
+  'Kepulauan Riau',
+  'Jambi',
+  'Sumatera Selatan',
+  'Bengkulu',
+  'Lampung',
+  'Kepulauan Bangka Belitung',
+  'DKI Jakarta',
+  'Jawa Barat',
+  'Banten',
+  'Jawa Tengah',
+  'DI Yogyakarta',
+  'Jawa Timur',
+  'Bali',
+  'Nusa Tenggara Barat',
+  'Nusa Tenggara Timur',
+  'Kalimantan Barat',
+  'Kalimantan Tengah',
+  'Kalimantan Selatan',
+  'Kalimantan Timur',
+  'Kalimantan Utara',
+  'Sulawesi Utara',
+  'Gorontalo',
+  'Sulawesi Tengah',
+  'Sulawesi Barat',
+  'Sulawesi Selatan',
+  'Sulawesi Tenggara',
+  'Maluku',
+  'Maluku Utara',
+  'Papua Barat',
+  'Papua',
+] as const;
+
+export type Province = (typeof INDONESIAN_PROVINCES)[number];
+
+export const PROVINCE_TO_ISLAND: Record<string, string> = {
+  Aceh: 'Sumatera',
+  'Sumatera Utara': 'Sumatera',
+  'Sumatera Barat': 'Sumatera',
+  Riau: 'Sumatera',
+  'Kepulauan Riau': 'Sumatera',
+  Jambi: 'Sumatera',
+  'Sumatera Selatan': 'Sumatera',
+  Bengkulu: 'Sumatera',
+  Lampung: 'Sumatera',
+  'Kepulauan Bangka Belitung': 'Sumatera',
+  'DKI Jakarta': 'Jawa',
+  'Jawa Barat': 'Jawa',
+  Banten: 'Jawa',
+  'Jawa Tengah': 'Jawa',
+  'DI Yogyakarta': 'Jawa',
+  'Jawa Timur': 'Jawa',
+  Bali: 'BaliNusa',
+  'Nusa Tenggara Barat': 'BaliNusa',
+  'Nusa Tenggara Timur': 'BaliNusa',
+  'Kalimantan Barat': 'Kalimantan',
+  'Kalimantan Tengah': 'Kalimantan',
+  'Kalimantan Selatan': 'Kalimantan',
+  'Kalimantan Timur': 'Kalimantan',
+  'Kalimantan Utara': 'Kalimantan',
+  'Sulawesi Utara': 'Sulawesi',
+  Gorontalo: 'Sulawesi',
+  'Sulawesi Tengah': 'Sulawesi',
+  'Sulawesi Barat': 'Sulawesi',
+  'Sulawesi Selatan': 'Sulawesi',
+  'Sulawesi Tenggara': 'Sulawesi',
+  Maluku: 'MalukuPapua',
+  'Maluku Utara': 'MalukuPapua',
+  'Papua Barat': 'MalukuPapua',
+  Papua: 'MalukuPapua',
+};
+
+export const PAYMENT_METHOD_OPTIONS = [
+  { id: 'dana', label: 'DANA', category: 'ewallet', sameCityOnly: false },
+  { id: 'shopeepay', label: 'ShopeePay', category: 'ewallet', sameCityOnly: false },
+  { id: 'gopay', label: 'GoPay', category: 'ewallet', sameCityOnly: false },
+  { id: 'ovo', label: 'OVO', category: 'ewallet', sameCityOnly: false },
+  { id: 'qris', label: 'QRIS', category: 'qris', sameCityOnly: false },
+  { id: 'va_bca', label: 'Virtual Account BCA', category: 'va', sameCityOnly: false },
+  { id: 'va_bni', label: 'Virtual Account BNI', category: 'va', sameCityOnly: false },
+  { id: 'va_mandiri', label: 'Virtual Account Mandiri', category: 'va', sameCityOnly: false },
+  { id: 'cod', label: 'Bayar di Tempat (COD)', category: 'cod', sameCityOnly: true },
+] as const;
+
+export type PaymentMethodCode = (typeof PAYMENT_METHOD_OPTIONS)[number]['id'];
+
+export const COURIER_OPTIONS = [
+  { id: 'jne', label: 'JNE Reguler', baseFee: 12000, perKg: 8000, sameCityOnly: false },
+  { id: 'jnt', label: 'J&T Express', baseFee: 11000, perKg: 7500, sameCityOnly: false },
+  { id: 'sicepat', label: 'SiCepat REG', baseFee: 10000, perKg: 7000, sameCityOnly: false },
+  { id: 'gojek_instant', label: 'Gojek Instant', baseFee: 18000, perKg: 3000, sameCityOnly: true },
+  { id: 'grab_instant', label: 'GrabExpress Instant', baseFee: 18000, perKg: 3000, sameCityOnly: true },
+] as const;
+
+export type CourierCode = (typeof COURIER_OPTIONS)[number]['id'];
+
+export const SHOP_DOCUMENT_TYPES = [
+  { id: 'nib', label: 'NIB (Nomor Induk Berusaha)' },
+  { id: 'pirt', label: 'Sertifikat P-IRT' },
+  { id: 'halal', label: 'Sertifikat Halal' },
+  { id: 'other', label: 'Dokumen Pendukung Lainnya' },
+] as const;

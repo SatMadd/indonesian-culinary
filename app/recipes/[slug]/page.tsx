@@ -1,50 +1,91 @@
 import { Metadata } from 'next';
-import { notFound } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server';
 import { cookies } from 'next/headers';
 import Navbar from '@/components/Navbar';
 import Sidebar from '@/components/Sidebar';
 import RecipeDetailClient from '@/components/RecipeDetailClient';
-import { FALLBACK_RECIPES } from '@/lib/data/recipes';
-import { Recipe } from '@/types';
+import type { Product, Recipe } from '@/types';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
-async function getRecipe(slug: string): Promise<Recipe | null> {
-  // 1. Try finding in fallback static list first
-  const fallback = FALLBACK_RECIPES.find((r) => r.slug === slug);
-  if (fallback) return fallback;
-
-  // 2. Try fetching from Supabase
+async function getRecipeWithSellers(slug: string): Promise<{
+  recipe: Recipe | null;
+  sellerProducts: Product[];
+  recipeRating: { avg_rating: number; review_count: number } | null;
+  shopRatings: Record<string, { avg_rating: number; review_count: number }>;
+}> {
   try {
     const cookieStore = await cookies();
     const supabase = createClient(cookieStore);
     const { data, error } = await supabase
       .from('recipes_db')
-      .select('*')
+      .select('*, recipe_ingredients(*, ingredients(*))')
       .eq('slug', slug)
-      .single();
+      .maybeSingle();
 
-    if (!error && data) {
-      return data as Recipe;
+    if (error || !data) {
+      return { recipe: null, sellerProducts: [], recipeRating: null, shopRatings: {} };
     }
+
+    const recipe = data as Recipe;
+
+    const [{ data: productsData }, { data: recRating }] = await Promise.all([
+      supabase
+        .from('products')
+        .select('*, shops!inner(id, name, slug, city, province, status, is_open, holiday_mode)')
+        .eq('recipe_id', Number(recipe.id))
+        .eq('status', 'active')
+        .eq('shops.status', 'approved')
+        .eq('shops.is_open', true)
+        .eq('shops.holiday_mode', false)
+        .order('price', { ascending: true }),
+      supabase
+        .from('v_recipe_average_rating')
+        .select('avg_rating, review_count')
+        .eq('recipe_id', Number(recipe.id))
+        .maybeSingle(),
+    ]);
+
+    const sellerProducts = (productsData as Product[]) || [];
+    const shopRatings: Record<string, { avg_rating: number; review_count: number }> = {};
+
+    const shopIds = Array.from(new Set(sellerProducts.map((p) => p.shop_id)));
+    if (shopIds.length > 0) {
+      const { data: sRatings } = await supabase
+        .from('v_shop_average_rating')
+        .select('shop_id, avg_rating, review_count')
+        .in('shop_id', shopIds);
+
+      for (const row of (sRatings as Array<{ shop_id: string; avg_rating: number; review_count: number }>) || []) {
+        shopRatings[row.shop_id] = {
+          avg_rating: Number(row.avg_rating),
+          review_count: Number(row.review_count),
+        };
+      }
+    }
+
+    return {
+      recipe,
+      sellerProducts,
+      recipeRating: recRating
+        ? { avg_rating: Number(recRating.avg_rating), review_count: Number(recRating.review_count) }
+        : null,
+      shopRatings,
+    };
   } catch (err) {
     console.error('Error fetching recipe from Supabase:', err);
+    return { recipe: null, sellerProducts: [], recipeRating: null, shopRatings: {} };
   }
-
-  return null;
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { slug } = await params;
-  const recipe = await getRecipe(slug);
+  const { recipe } = await getRecipeWithSellers(slug);
 
   if (!recipe) {
-    return {
-      title: 'Resep Tidak Ditemukan | Enaknyo',
-    };
+    return { title: 'Resep Tidak Ditemukan | Enaknyo' };
   }
 
   return {
@@ -53,35 +94,28 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     openGraph: {
       title: `${recipe.title} - Enaknyo`,
       description: recipe.description,
-      images: [
-        {
-          url: recipe.image_url,
-          width: 800,
-          height: 600,
-          alt: recipe.title,
-        },
-      ],
+      images: [{ url: recipe.image_url, width: 800, height: 600, alt: recipe.title }],
     },
   };
 }
 
 export default async function RecipePage({ params }: PageProps) {
   const { slug } = await params;
-  const recipe = await getRecipe(slug);
+  const { recipe, sellerProducts, recipeRating, shopRatings } = await getRecipeWithSellers(slug);
 
   return (
     <div className="min-h-screen bg-bg font-sans flex flex-col transition-colors">
-      {/* Top Navbar */}
       <Navbar />
-
-      {/* Main Container */}
       <div className="flex flex-1 pt-[56px]">
-        {/* Left Sidebar */}
         <Sidebar />
-
-        {/* Page Content */}
         <main className="flex-1 min-w-0 md:pl-[175px] px-6 md:px-8 bg-bg">
-          <RecipeDetailClient recipe={recipe} slug={slug} />
+          <RecipeDetailClient
+            recipe={recipe}
+            slug={slug}
+            sellerProducts={sellerProducts}
+            recipeRating={recipeRating}
+            shopRatings={shopRatings}
+          />
         </main>
       </div>
     </div>

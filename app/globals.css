@@ -43,9 +43,9 @@
   --color-secondary: var(--secondary);
   --color-accent: var(--accent);
   
-  --font-sans: var(--font-geist-sans);
-  --font-mono: 'JetBrains Mono', monospace;
-  --font-display: 'Fraunces', serif;
+  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: 'Fraunces', Georgia, serif;
 }
 
 body {

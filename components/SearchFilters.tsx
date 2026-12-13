@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { SlidersHorizontal, MapPin, Sparkles, Clock } from 'lucide-react';
+import { SlidersHorizontal, MapPin, Sparkles } from 'lucide-react';
 
 interface SearchFiltersProps {
   currentRegion: string;
@@ -34,7 +34,7 @@ export default function SearchFilters({
       {currentSearch && (
         <div className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
           Menampilkan hasil untuk pencarian:{' '}
-          <span className="text-[#ff6b00] dark:text-orange-400 font-bold">"{currentSearch}"</span>
+          <span className="text-[#ff6b00] dark:text-orange-400 font-bold">&quot;{currentSearch}&quot;</span>
         </div>
       )}
 

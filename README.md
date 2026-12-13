@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Enaknyo — Enterprise Multi-Vendor Meal-Kit Marketplace
 
-## Getting Started
+**Enaknyo** (*Resep & Meal-Kit Kuliner Nusantara*) adalah platform web e-commerce meal-kit multi-vendor berbasis resep kuliner tradisional Indonesia. Pelanggan dapat menemukan resep terkurasi, membeli paket bahan segar atau setengah matang dari berbagai toko mitra di seluruh Indonesia dalam satu keranjang, melakukan checkout dengan perhitungan ongkir domestik per toko, membayar melalui simulator pembayaran, serta melacak pengiriman.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## 1. Arsitektur & Teknologi
+
+- **Frontend & Full-Stack Framework**: Next.js `16.2.9` (App Router, Server Components, Server Actions, `proxy.ts`)
+- **Bahasa & UI**: React `19.2.4`, TypeScript `^5`, Tailwind CSS v4, `next-themes` (Light / Dark / System), `lucide-react`
+- **Validasi & Keamanan**: `zod` pada setiap Server Action, role-based guards (`customer`, `shop_owner`, `admin`), Supabase Row-Level Security (RLS), in-memory rate limiting, state machine transitions, serta `audit_logs` untuk aksi sensitif & transaksi.
+- **Database, Auth & Storage**: Supabase PostgreSQL (`@supabase/supabase-js`, `@supabase/ssr`), Supabase Auth, Supabase Storage (`shop-documents`, `shop-assets`, `product-images`), serta PostgreSQL transactional RPC (`confirm_mock_payment`, `expire_unpaid_orders`) dan BI Views (`WITH (security_invoker = true)`).
+- **Dokumentasi Arsitektur**: Lihat direktori `/docs`:
+  - [ERD.md](docs/ERD.md)
+  - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+  - [STATE_MACHINES.md](docs/STATE_MACHINES.md)
+  - [USE_CASES.md](docs/USE_CASES.md)
+
+---
+
+## 2. Variabel Lingkungan (`.env.local`)
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
+SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> **Catatan Keamanan**: `SUPABASE_SERVICE_ROLE_KEY` hanya digunakan di server (`utils/supabase/admin.ts`) dan tidak pernah dikirim ke browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 3. Setup Database & Migrasi SQL
 
-## Learn More
+Jalankan file migrasi secara berurutan di Supabase SQL Editor (atau via Supabase CLI):
 
-To learn more about Next.js, take a look at the following resources:
+1. `supabase/migrations/0001_phase1_foundation.sql` — Ekstensi `profiles.role`, tabel `shops`, `shop_documents`, `ingredients`, `recipe_ingredients`, `audit_logs`, `notifications`, RLS, trigger audit, dan bucket storage.
+2. `supabase/migrations/0002_phase1_migrate_ingredients.sql` — Migrasi teks `recipes_db.ingredients[]` ke tabel relasional `ingredients` & `recipe_ingredients`.
+3. `supabase/migrations/0003_phase2_products_shops.sql` — Tabel `products`, `product_images`, `shipping_settings`, `shop_payment_settings`, RPC `get_shop_accepted_methods`, RLS, dan bucket `product-images`.
+4. `supabase/migrations/0004_phase3_cart_orders_payment.sql` — Tabel `carts`, `cart_items`, `addresses`, `orders`, `shop_orders`, `order_items`, `payments`, `shipments`, `shipment_events`, RPC `confirm_mock_payment` (idempoten) dan `expire_unpaid_orders`, serta RLS.
+5. `supabase/migrations/0005_phase5_analytics_views.sql` — Tabel `shop_reviews`, indeks performa, dan view analitik (`WITH (security_invoker = true)`).
+6. `supabase/migrations/0006_phase4_fulfillment_payouts_reviews.sql` — Tabel `platform_settings`, `refunds`, `payouts`, `payout_ledger`, ekstensi ulasan pembeli terverifikasi (`v_product_average_rating`, `v_shop_average_rating`, `v_recipe_average_rating`), RPC `settle_shop_order`, `cancel_paid_shop_order`, `auto_complete_delivered_orders`, `request_shop_payout`, serta RLS.
+7. `supabase/seed.sql` — Data awal 11 toko mitra di berbagai provinsi Indonesia (`is_seed = true`) beserta resep dan produk meal-kit.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+---
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 4. Akun Seed (Demo)
 
-## Deploy on Vercel
+Setelah menjalankan `supabase/seed.sql`, tersedia 11 akun pemilik toko demo dengan kata sandi **`EnaknyoSeed123!`**:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+| Email | Nama Toko | Kota / Provinsi |
+| :--- | :--- | :--- |
+| `toko.jakarta@enaknyo.local` | Dapur Betawi Harmoni | Jakarta Selatan, DKI Jakarta |
+| `toko.bandung@enaknyo.local` | Saung Sunda Parahyangan | Kota Bandung, Jawa Barat |
+| `toko.jogja@enaknyo.local` | Pawon Mataram Jogja | Kota Yogyakarta, DI Yogyakarta |
+| `toko.surabaya@enaknyo.local` | Warung Rempah Suroboyo | Kota Surabaya, Jawa Timur |
+| `toko.padang@enaknyo.local` | Ranah Minang Asli | Kota Padang, Sumatera Barat |
+| `toko.medan@enaknyo.local` | Deli Kuliner Nusantara | Kota Medan, Sumatera Utara |
+| `toko.bali@enaknyo.local` | Bumbu Dewata Ubud | Kab. Gianyar, Bali |
+| `toko.balikpapan@enaknyo.local` | Borneo Rasa Segar | Kota Balikpapan, Kalimantan Timur |
+| `toko.makassar@enaknyo.local` | Dapur Anging Mammiri | Kota Makassar, Sulawesi Selatan |
+| `toko.manado@enaknyo.local` | Minahasa Spice Kitchen | Kota Manado, Sulawesi Utara |
+| `toko.jayapura@enaknyo.local` | Cenderawasih Fresh Kit | Kota Jayapura, Papua |
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+## 5. Perintah NPM
+
+```bash
+npm install
+npm run dev      # Menjalankan server pengembangan
+npm run lint     # Menjalankan ESLint
+npm run test     # Menjalankan unit test (state machine, shipping, payment idempotency)
+npm run build    # Build produksi Next.js
+```
+
+---
+
+## 6. Skenario Demo Enterprise
+
+1. **Onboarding Toko**: Daftar akun di `/register` (centang *Daftar sebagai Toko*) atau buka `/shop/register`, isi profil & unggah dokumen verifikasi.
+2. **Verifikasi Admin**: Masuk sebagai `admin`, buka `/admin` tab **Verifikasi Toko**, tinjau dokumen, lalu klik **Setujui Toko**. Pemilik toko otomatis berubah menjadi `shop_owner` dan mendapat notifikasi di lonceng Navbar.
+3. **Katalog Produk Toko**: Masuk sebagai pemilik toko, buka `/shop/dashboard/products`, pilih resep, atur varian porsi (2/4/6), stok, dan tandai bahan yang tidak disertakan.
+4. **Belanja Multi-Toko & Checkout**: Masuk sebagai `customer`, buka `/?tab=kit` atau `/shops`, tambahkan kit dari 2 toko berbeda ke `/cart`, lalu lanjut ke `/checkout` (pilih alamat, kurir per toko, serta metode pembayaran irisan).
+5. **Simulasi Pembayaran Idempoten**: Pada `/payment/[orderId]`, klik **Bayar Sekarang** (stok berkurang atomik, keranjang dibersihkan, `audit_logs` tercatat).
+6. **Pemenuhan, Simulasi Kurir & Pengembalian Dana**: Di `/shop/dashboard/orders`, toko dapat memfilter tab status, klik *Terima* (`confirmed`) -> *Tandai Dikemas* (`packed`) -> input nomor resi & kurir (`shipped`) -> klik **Simulasi Kurir** (`picked_up -> in_transit -> out_for_delivery -> delivered`), atau *Tolak/Batalkan* pesanan berbayar untuk memicu mock refund dan pengembalian stok otomatis.
+7. **Konfirmasi Pembeli, Settlement & Ulasan Terverifikasi**: Pembeli klik **Pesanan Diterima** di `/orders/[id]` (atau toko memicu demo auto-complete), mencatat entri `payout_ledger` (bruto, komisi, bersih), lalu pembeli dapat memberi rating 1–5 dan ulasan per item produk & toko.
+8. **Pencairan Dana & Panel Admin Lengkap**: Toko mengajukan payout di `/shop/dashboard/earnings`; admin mengelola tab **Pesanan**, **Payout**, **Komisi**, **Pengguna**, **Audit Log**, serta analitik di `/admin/analytics`.
