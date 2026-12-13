@@ -15,6 +15,12 @@ import {
 const IdSchema = z.number().int().positive('ID tidak valid');
 const UuidSchema = z.string().uuid('ID toko tidak valid');
 const RejectReasonSchema = z.string().trim().min(3, 'Alasan penolakan minimal 3 karakter').max(500);
+const ShopDocumentPathSchema = z
+  .string()
+  .trim()
+  .min(40, 'Path dokumen tidak valid.')
+  .max(300, 'Path dokumen tidak valid.')
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9._-]+$/i, 'Path dokumen tidak valid.');
 
 export async function approveRecipe(recipeId: number) {
   try {
@@ -520,15 +526,16 @@ export async function reviewShopDocumentAction(
 export async function getShopDocumentSignedUrl(filePath: string) {
   try {
     const { supabase } = await requireRole(['admin']);
-    const cleanPath = (filePath || '').trim();
-    if (!cleanPath) {
-      return { error: 'Path dokumen tidak tersedia.' };
-    }
+    const parsedPath = ShopDocumentPathSchema.safeParse(filePath);
+    if (!parsedPath.success) return { error: 'Path dokumen tidak valid.' };
+    const cleanPath = parsedPath.data;
 
-    if (cleanPath.startsWith('http://') || cleanPath.startsWith('https://')) {
-      const isPdf = cleanPath.toLowerCase().includes('.pdf');
-      return { url: cleanPath, isPdf, fileName: cleanPath.split('/').pop() || 'dokumen' };
-    }
+    const { data: document } = await supabase
+      .from('shop_documents')
+      .select('id')
+      .eq('file_url', cleanPath)
+      .maybeSingle();
+    if (!document) return { error: 'Dokumen toko tidak ditemukan.' };
 
     // Prefer service role client when available, else use admin's authenticated client (allowed by shop_docs_storage_select RLS)
     const storageClient = createAdminClient() ?? supabase;

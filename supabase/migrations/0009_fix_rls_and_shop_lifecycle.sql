@@ -45,7 +45,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -60,7 +60,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -76,7 +76,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -96,7 +96,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -111,7 +111,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -127,7 +127,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -144,7 +144,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -167,7 +167,7 @@ RETURNS boolean
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
   SELECT EXISTS (
     SELECT 1
@@ -191,15 +191,23 @@ REVOKE ALL ON FUNCTION public.is_order_shop_owner(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.is_shop_order_participant(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.is_shipment_participant(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.is_verified_completed_order_item(uuid, uuid, uuid, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_shop_owner_of(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_product_shop_owner(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_product_purchasable_by(uuid, uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_order_customer(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_order_shop_owner(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_shop_order_participant(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_shipment_participant(uuid) FROM anon;
+REVOKE ALL ON FUNCTION public.is_verified_completed_order_item(uuid, uuid, uuid, uuid) FROM anon;
 
-GRANT EXECUTE ON FUNCTION public.is_shop_owner_of(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_product_shop_owner(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_product_purchasable_by(uuid, uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_order_customer(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_order_shop_owner(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_shop_order_participant(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_shipment_participant(uuid) TO anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION public.is_verified_completed_order_item(uuid, uuid, uuid, uuid) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_shop_owner_of(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_product_shop_owner(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_product_purchasable_by(uuid, uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_order_customer(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_order_shop_owner(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_shop_order_participant(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_shipment_participant(uuid) TO authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.is_verified_completed_order_item(uuid, uuid, uuid, uuid) TO authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
 -- 3. Replace recursive & under-guarded RLS policies cleanly
@@ -499,7 +507,7 @@ CREATE OR REPLACE FUNCTION public.confirm_mock_payment(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_order public.orders%ROWTYPE;
@@ -667,7 +675,7 @@ CREATE OR REPLACE FUNCTION public.audit_profiles_role_changes()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_actor uuid;
@@ -710,7 +718,7 @@ CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 BEGIN
   INSERT INTO public.profiles (id, display_name, role)
@@ -728,9 +736,26 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION public.handle_new_auth_user() FROM PUBLIC, anon, authenticated;
+
 DO $$
+DECLARE
+  v_trigger RECORD;
 BEGIN
-  DROP TRIGGER IF EXISTS trg_on_auth_user_created ON auth.users;
+  -- Remove any legacy profile-creation trigger regardless of its historical name.
+  FOR v_trigger IN
+    SELECT t.tgname
+    FROM pg_trigger t
+    JOIN pg_proc p ON p.oid = t.tgfoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE t.tgrelid = 'auth.users'::regclass
+      AND NOT t.tgisinternal
+      AND n.nspname = 'public'
+      AND p.proname IN ('handle_new_user', 'handle_new_auth_user')
+  LOOP
+    EXECUTE format('DROP TRIGGER %I ON auth.users', v_trigger.tgname);
+  END LOOP;
+
   CREATE TRIGGER trg_on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW
@@ -747,7 +772,7 @@ CREATE OR REPLACE FUNCTION public.sync_owner_shop_role(p_owner_id uuid)
 RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_current_role text;
@@ -779,14 +804,15 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.sync_owner_shop_role(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.sync_owner_shop_role(uuid) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.sync_owner_shop_role(uuid) FROM anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sync_owner_shop_role(uuid) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.get_shop_closure_eligibility(p_shop_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_open_orders integer;
@@ -797,6 +823,15 @@ DECLARE
   v_total_reviews integer;
   v_blockers text[] := ARRAY[]::text[];
 BEGIN
+  IF auth.uid() IS NOT NULL THEN
+    IF NOT public.is_admin() AND NOT public.is_shop_owner_of(p_shop_id) THEN
+      RAISE EXCEPTION 'Anda tidak berwenang melihat kelayakan penutupan toko ini.';
+    END IF;
+  ELSIF current_setting('role', true) NOT IN ('service_role', 'postgres', 'supabase_admin')
+    AND session_user NOT IN ('postgres', 'supabase_admin') THEN
+    RAISE EXCEPTION 'Anda tidak berwenang melihat kelayakan penutupan toko ini.';
+  END IF;
+
   SELECT count(*)::integer INTO v_open_orders
   FROM public.shop_orders
   WHERE shop_id = p_shop_id
@@ -851,7 +886,7 @@ CREATE OR REPLACE FUNCTION public.transition_shop_status(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_actor uuid := COALESCE((select auth.uid()), p_actor_id);
@@ -1114,7 +1149,7 @@ CREATE OR REPLACE FUNCTION public.delete_shop_permanently(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_actor uuid := COALESCE((select auth.uid()), p_actor_id);
@@ -1231,7 +1266,7 @@ CREATE OR REPLACE FUNCTION public.admin_force_deactivate_product(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_actor uuid := COALESCE((select auth.uid()), p_actor_id);

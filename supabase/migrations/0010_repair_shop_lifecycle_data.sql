@@ -3,7 +3,12 @@
 -- Safe & idempotent: can be executed repeatedly without overwriting valid history.
 -- =============================================================================
 
-DO $$
+CREATE OR REPLACE FUNCTION public.repair_shop_lifecycle_data()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
 DECLARE
   v_shop RECORD;
   v_user RECORD;
@@ -88,3 +93,7 @@ BEGIN
     PERFORM public.sync_owner_shop_role(v_user.id);
   END LOOP;
 END $$;
+
+REVOKE ALL ON FUNCTION public.repair_shop_lifecycle_data() FROM PUBLIC, anon, authenticated;
+
+SELECT public.repair_shop_lifecycle_data();
